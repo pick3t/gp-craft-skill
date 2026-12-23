@@ -1,0 +1,4 @@
+interface:
+  display_name: "GP Craft · Guitar Pro 8 制谱"
+  short_description: "照片转谱、逐小节音频对轨、和弦伴奏编配与可复核的离线排谱"
+  default_prompt: "请用 $gp-craft-skill 处理这份吉他谱，保留我的修改并检查成品的节奏、和弦和音频同步。"

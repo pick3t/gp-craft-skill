@@ -1,0 +1,10 @@
+# Only skill source and instructions belong in this repo.
+*
+!/.gitignore
+!/SKILL.md
+!/agents/
+!/agents/openai.yaml
+!/references/
+!/references/*.md
+!/scripts/
+!/scripts/*.py
