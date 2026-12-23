@@ -1,0 +1,11 @@
+{
+  "name": "gp-craft-rendering",
+  "private": true,
+  "engines": {"node": ">=18"},
+  "dependencies": {"@coderline/alphatab": "1.9.0", "playwright-core": "1.57.0"},
+  "scripts": {
+    "setup": "npm install --no-audit --no-fund && playwright-core install chromium",
+    "check": "node scripts/render_deps.cjs",
+    "test": "python3 -B -m unittest discover -s tests"
+  }
+}

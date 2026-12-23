@@ -8,3 +8,11 @@
 !/references/*.md
 !/scripts/
 !/scripts/*.py
+!/package.json
+!/scripts/*.cjs
+!/tests/
+!/tests/test_*.py
+node_modules/
+.cache/
+ms-playwright/
+__pycache__/

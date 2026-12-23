@@ -3,7 +3,7 @@ name: gp-craft-skill
 description: >-
   Create, repair, validate and publish Guitar Pro 8 (.gp) scores from scan/photo PDFs,
   tablature or existing GPIF. Use for 照片转谱、乐谱校对、音频嵌入与逐小节对轨、
-  反复展开、和弦名不显示、Voice 2 或分轨伴奏、alphaTab 离线排谱及多版本标注对照。
+  反复展开、和弦名不显示、Voice 2 或分轨伴奏、alphaTab 离线排谱、多版本标注对照与制谱验收后的回收站清理。
   For pure fretboard analysis or improvisation coaching, use a music teaching skill instead.
 ---
 
@@ -16,7 +16,7 @@ description: >-
 | Mode 1 · 扫描件、照片 PDF 转谱 | 高清裁行 → 文本 DSL → 确定性编译 GP8 → 原图与 alphaTab 逐行对照 | 五线谱与 TAB 独立验音、精确拍值、反复路径、疑点清单。见坑 1、6 |
 | Mode 2 · 原曲内嵌、逐小节对轨 | 整理播放顺序 → 线性深拷贝 → 信号对齐 → 写入录音与同步点 → 左原曲右合成试听 | 首拍偏移、接缝、速度单位、尾音。见坑 1、2、6 |
 | Mode 3 · 和弦名、封闭指型 | 先在目标谱表 Voice 1 挂名 → 同音色用 Voice 2，分音色用 Track 2 → 逐音复核 | 和弦名与指型分开验收、延音无重击。见坑 3–6 |
-| Mode 4 · 排谱、标注对照 | 对齐版本坐标 → alphaTab 渲染 → PDF 或离线交互 HTML | 页边、碰撞、分歧标注、断网可用。见坑 6 |
+| Mode 4 · 排谱、标注对照 | 对齐版本坐标 → alphaTab 渲染 → preview.pdf，交互校样按需生成 | 页边、碰撞、分歧标注、断网可用。见坑 6 |
 
 ## 共同约定
 
@@ -24,6 +24,13 @@ description: >-
 - 分开记录原谱事实、演奏编配、推定与存疑。不要重新编译用户整份谱来修一个局部标记。优先保留未改 XML 片段、CDATA、样式、音轨与资源字节。
 - 使用下方只读脚本检查输入与成品。脚本只做结构体检。转谱仍需看图验音，对轨仍需听辨，原生专有功能仍需 GP8 复核。报告交付路径、实际测试、未验证项及关键小节，避免把操作日志当作答复。
 - 需要 5Zone 时才联动同级 `5zone-skill` 的规则和 `scripts/zone_map.py`。缺少该技能时照常按和声、调弦和声部连接编配，勿虚构 Zone 归属。
+
+## 成品和验收
+
+- 单曲正式成品只含最终 `<Song>.gp`、有伴奏时的 `comping.pdf`、排谱时的 `preview.pdf`。Mode 1/2 默认交 GP，Mode 3 编配实音时加伴奏分谱，Mode 4 交全谱预览。多模式保留最后一版。指板 HTML/PDF 属于 5Zone，联动时一并保护。
+- comparison.pdf、裁图、渲染图、试听、DSL、构建脚本、日志与杂项 Markdown 均为过程文件。将原谱冲突、候选读法、原页及展开小节拍位直接写进回复。依据用户最新 GP 修错，避免用旧 DSL 整体覆盖手改。
+- **等用户在 GP8 实机确认无误后**，再按[交付和回收站流程](references/workflows.md#交付和回收站)用 [finalize.py](scripts/finalize.py) 清理。验收前只登记和预演。只允许通过 `gio trash` 处理本任务清单中的未变项，禁止对目录按白名单取反清空，原件和未知文件不碰。
+- 结构体检与清单工具只需 Python 3.9+ 标准库，移入回收站需 GIO。拆图用 Poppler，对轨用 FFmpeg；排谱和读回用 Node.js 18+。在技能根目录运行 `npm run setup` 拉取渲染依赖与 Chromium，`npm run check` 离线实测。各模式见[依赖](references/workflows.md#依赖)。
 
 ## 体检入口
 

@@ -186,6 +186,7 @@ class Audit:
         self.issues = {}
         self.labels = Counter()
         self.used = defaultdict(Counter)
+        self.attacks = 0
 
     def issue(self, code, message, level="ERROR"):
         group = self.issues.setdefault(code, {"level": level, "count": 0, "examples": []})
@@ -263,8 +264,17 @@ class Audit:
             if beat is None:
                 continue
             self.labels_at(beat, staff, i, vi, slot, loc)
+            comp = (staff[:2] == (self.opts.comping_track, 0)
+                    and vi+1 == self.opts.comping_voice and beat.find("GraceNotes") is None
+                    and beat.find("Slashed") is None)
+            attacked = False
             for note in text(beat, "Notes").split():
-                self.resolve("Note", note, loc)
+                item = self.resolve("Note", note, loc)
+                if (comp and item is not None and item.find('Tie[@destination="true"]') is None
+                        and item.find('Properties/Property[@name="Muted"]') is None
+                        and item.find('Properties/Property[@name="Fret"]') is not None):
+                    attacked = True
+            self.attacks += int(attacked)
             r = beat.find("Rhythm")
             rid = r.get("ref") if r is not None else None
             if rid not in self.rhythms:
@@ -330,6 +340,12 @@ class Audit:
                 self.issue("ORPHAN_CHORD", f"Beat {key}")
             if any(plain or not content.strip() for plain, content in entries):
                 self.issue("CHORD_CDATA", f"Beat {key} needs CDATA")
+        if self.opts.expect_bars is not None and len(self.bars) != self.opts.expect_bars:
+            self.issue("BAR_TOTAL", f"{len(self.bars)} vs {self.opts.expect_bars}")
+        if self.opts.expect_attacks is not None and self.attacks != self.opts.expect_attacks:
+            self.issue("ATTACK_TOTAL", f"{self.attacks} vs {self.opts.expect_attacks}")
+        self.results.update(comping_attacks=self.attacks, comping_track=self.opts.comping_track,
+                            comping_voice=self.opts.comping_voice)
         count = sum(self.labels.values())
         if self.opts.expect_chords is not None and count != self.opts.expect_chords:
             self.issue("LABEL_TOTAL", f"{count} vs {self.opts.expect_chords}")
@@ -555,6 +571,8 @@ def report(r):
     if "bars" in r:
         print(f"  bars={r['bars']} voices={r['voices_checked']} chords={r['chord_refs']} "
               f"by_voice={r['labels_by_voice']} views={r['gpsv_labels']}")
+    if r.get("comping_attacks"):
+        print(f"  track[{r['comping_track']}] voice {r['comping_voice']} attacks={r['comping_attacks']}")
     if "estimated_seconds" in r:
         print(f"  {r['duration_basis']} {r['estimated_bars']} bars ≈ {r['estimated_seconds']} s "
               f"start={r['initial_qpm']} QPM sync={r.get('sync_points', 0)}")
@@ -573,11 +591,17 @@ def main():
     ap.add_argument("--strict", action="store_true", help="fail on warnings too")
     ap.add_argument("--linear", action="store_true", help="require a sync point at every bar start")
     ap.add_argument("--independent", action="store_true", help="reject shared object references after unfolding")
+    ap.add_argument("--expect-bars", type=int, help="require N written bars")
+    ap.add_argument("--expect-attacks", type=int, help="require N accompaniment attacks")
+    ap.add_argument("--comping-track", type=int, default=0, help="zero-based track, first staff")
+    ap.add_argument("--comping-voice", type=int, choices=range(1,5), default=2)
     ap.add_argument("--expect-chords", type=int, metavar="N", help="require N printed chord occurrences")
     ap.add_argument("--audio-seconds", type=float, help="compare audible span against estimated seconds")
     ap.add_argument("--min-bpm", type=float, default=30)
     ap.add_argument("--max-bpm", type=float, default=300)
     args = ap.parse_args()
+    if min(args.comping_track, args.expect_chords or 0, args.expect_bars or 0, args.expect_attacks or 0) < 0:
+        ap.error("negative track/count")
     if not (0 < args.min_bpm < args.max_bpm < math.inf):
         ap.error("invalid BPM limits")
     if args.audio_seconds is not None and not 0 < args.audio_seconds < math.inf:
