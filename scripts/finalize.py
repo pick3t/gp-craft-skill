@@ -79,8 +79,11 @@ def deliverables(args):
     cmd = [sys.executable, str(Path(__file__).with_name('gp8_validate.py')), '--strict']
     if args.linear:
         cmd.append('--linear')
-    for key in ('expect_bars', 'expect_chords', 'expect_attacks', 'comping_track', 'comping_voice'):
-        n = getattr(args, key)
+    if getattr(args, 'independent', False):
+        cmd.append('--independent')
+    for key in ('expect_bars', 'expect_chords', 'expect_attacks', 'comping_track', 'comping_voice',
+                'min_bpm', 'max_bpm', 'audio_seconds'):
+        n = getattr(args, key, None)
         if n is not None:
             cmd.extend(['--'+key.replace('_','-'),str(n)])
     subprocess.run([*cmd, str(score.resolve())], check=True)
@@ -177,8 +180,11 @@ def main():
                     help='protect discrepancies.md when printed conflicts/doubts exist')
     ap.add_argument('--atlas', metavar='SONG')
     ap.add_argument('--linear', action='store_true')
+    ap.add_argument('--independent', action='store_true')
     for option in ('expect-bars','expect-chords','expect-attacks','comping-track','comping-voice'):
         ap.add_argument('--'+option, type=int)
+    for option in ('min-bpm','max-bpm','audio-seconds'):
+        ap.add_argument('--'+option, type=float)
     op = ap.add_mutually_exclusive_group()
     op.add_argument('--record', nargs='+', metavar='RELATIVE_PATH',
                     help='register reviewed paths individually, including any directory descendants')

@@ -89,6 +89,7 @@ def inspect_audition(
     clip_threshold: float = 0.9999,
     bar_times=None,
     end_sec: float = None,
+    max_right_tail_db: float = None,
 ):
     left, right, n = decode_stereo_f32(audio_path, sample_rate)
     duration = n / sample_rate
@@ -120,10 +121,15 @@ def inspect_audition(
     if end_sec is not None:
         cut = min(n, round(end_sec * sample_rate) + 512)
         if cut < n:
+            r_tail = channel_stats(right[cut:], clip_threshold)["rms_dbfs"]
             tail = {
                 "left_tail_rms_dbfs": channel_stats(left[cut:], clip_threshold)["rms_dbfs"],
-                "right_tail_rms_dbfs": channel_stats(right[cut:], clip_threshold)["rms_dbfs"],
+                "right_tail_rms_dbfs": r_tail,
             }
+            if max_right_tail_db is not None and r_tail > max_right_tail_db:
+                issues.append(
+                    f"right tail active past end_sec ({r_tail} dBFS > {max_right_tail_db} dBFS)"
+                )
 
     return {
         "file": audio_path.name,
@@ -146,6 +152,7 @@ def main():
     ap.add_argument("--sync-csv", type=Path)
     ap.add_argument("--frames-json", type=Path)
     ap.add_argument("--end-sec", type=float, help="optional projected score end for tail check")
+    ap.add_argument("--max-right-tail-db", type=float, default=None, help="fail if right channel exceeds dBFS after end-sec")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
@@ -156,6 +163,7 @@ def main():
         min_rms_db=args.min_rms_db,
         bar_times=times,
         end_sec=args.end_sec,
+        max_right_tail_db=args.max_right_tail_db,
     )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))

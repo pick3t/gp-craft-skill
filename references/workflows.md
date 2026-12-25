@@ -26,7 +26,7 @@
    ```
 3. **粗定位再细对齐。** 从读回的全曲 MIDI 构建实播时间线，计入延音、弯音、滑音和装饰音。音频提取起音包络、鼓点或低频脉冲、音区与 chroma。先用相关和明确乐句找首拍、段落与反复二遍的锚点。比较前后半拍、一拍及一小节的候选，排除错相位。用带速度约束的单调 DTW 融合音高、起音和节拍，在可靠瞬态附近毫秒级细化。弱起和长休止借相邻强锚点插值并标低置信度。不要把每个抢拍的吉他音头硬吸到拍线上。
 4. **写入。** 用同版 GP8 原生样本核对 `Content/Assets/`、Assets/Asset 的 id 与 EmbeddedFilePath、BackingTrack 的 AssetId、Source、FramePadding 及 MasterTrack/Automations。避免写入个人源路径。每小节按实测首拍写一个点，核查 BPM、帧差、首拍偏移及尾部外推。保存同步表，含原小节、遍次、目标小节、首拍秒数、帧、速度与置信度。
-5. **验收。** 运行 `--linear --strict`，读回包内音频比哈希。留一类拍点不参与拟合，在回读映射后对照真实瞬态，分别报节拍与吉他音头有效样本数、绝对误差中位数、P95、最差位置及各段速度范围。汇出左原曲单声道、右合成谱音的立体声试听，可仅在试听右侧叠加重拍，并用 `python3 scripts/audition_check.py audio/left-original_right-score.flac --frames-json analysis/frames.json` 校验零削波、双声道非静音及谱末静音截断。首尾、长休止后、每处接缝和异常峰都要听。低置信处回看波形并重算，不用固定 BPM 猜对齐。
+5. **验收。** 运行 `--linear --strict`，读回包内音频比哈希。留一类拍点不参与拟合，在回读映射后对照真实瞬态，分别报节拍与吉他音头有效样本数、绝对误差中位数、P95、最差位置及各段速度范围。汇出左原曲单声道、右合成谱音的立体声试听（试听末小节长度以 GPIF 最后一个真实同步点加末小节实际拍数/速度计算，不采信 alphaTab 自动外推的虚拟终点），可仅在试听右侧叠加重拍，并用 `python3 scripts/audition_check.py audio/left-original_right-score.flac --frames-json analysis/frames.json --end-sec <末小节外推秒数>` 校验零削波、双声道非静音及谱末静音截断。对存疑音高或高把位/泛音/摇把处补做关键音频谱抽检，首尾、长休止后、每处接缝和异常峰都要核查。低置信处回看波形并重算，不用固定 BPM 猜对齐。
 
 ## Mode 3 · 原生和弦与封闭指型
 
@@ -75,7 +75,7 @@ npm run check
 1. 一个曲目一个交付目录。Mode 1/2 导出唯一终版 `<Song>.gp`，Mode 3 有实音伴奏时加 `comping.pdf`，Mode 4 生成 `preview.pdf`，**存在原谱冲突或存疑时加 `discrepancies.md`**（清理时用 `--discrepancies` 保护）。合并模式时使用同一终版的渲染结果。验证伴奏分谱、全谱页数及末小节。比较册、扫描裁片、试听、脚本、DSL、JSON、过程笔记均在工作区暂存；整本曲集共享的 `_album_shared/` 留在曲集层级，绝不纳入单曲清单。
 2. 联动 5Zone 只传 GP。主谱表 Voice 1 原生标名，Voice 2 或独立轨写出真实弦品、时值与 Tie。核对调弦、调号及段落位置，标名和起音独立计数。若没有调号变更但确有转调，向下游交代分段起点。5Zone 成品另用 `--atlas 前缀` 保护。
 3. 从任务开始记录自己创建的相对路径，核定来源后只登记这些路径。不要靠清单生成时扫描整个项目反推归属。用户输入、手改底稿、未知文件、共享缓存和其他任务产物均不登记。目录和每个后代须分别列明，未登记的父目录不随文件移走。清单使用任务目录外的独立新路径，记录根目录、成品和过程文件 SHA-256，禁止用不可信清单。
-4. 以下例子从技能根运行。根据实际模式去掉不存在的选项。可附加 `--linear`、`--expect-bars N`、`--expect-chords N`、`--expect-attacks N`。校验包括 GP 严格体检、PDF 首尾与 HTML 封装完整性、全部清单哈希，视觉和 GP8 实机检查仍须完成。
+4. 以下例子从技能根运行。根据实际模式去掉不存在的选项。可附加 `--linear`、`--independent`、`--expect-bars N`、`--expect-chords N`、`--expect-attacks N`、`--min-bpm A`、`--max-bpm B`、`--audio-seconds S`、`--discrepancies`。合法高速或附点高 QPM 曲目（如 `12/8 ♩.=260` 即 390 QPM）通过 `--max-bpm` 透传至体检器。校验包括 GP 严格体检、PDF 首尾与 HTML/Markdown 完整性、全部清单哈希，视觉和 GP8 实机检查仍须完成。
 
 ```sh
 set -- "/work/song/Song.gp" --preview --comping --manifest "/work/receipts/song.json"

@@ -131,7 +131,9 @@ def parse_system_rows(total_bars: int, layout_text: str = "", default_bars: int 
     return [(i, min(default_bars, total_bars - i)) for i in range(0, total_bars, default_bars)]
 
 
-def build_views_from_gpif(gpif_bytes: bytes, system_rows=None, include_parts: bool = True) -> dict:
+def build_views_from_gpif(
+    gpif_bytes: bytes, system_rows=None, include_parts: bool = True, include_single_part: bool = False
+) -> dict:
     """Read Content/score.gpif and synthesize full-score + per-track .gpsv views & configs."""
     root = ET.fromstring(gpif_bytes)
     tracks_table = {n.get("id", "").strip(): n for n in root.findall("Tracks/Track")}
@@ -171,7 +173,7 @@ def build_views_from_gpif(gpif_bytes: bytes, system_rows=None, include_parts: bo
         system_rows = parse_system_rows(total_bars, layout_text)
 
     specs = [("Full score", list(range(len(track_ids))))]
-    if include_parts and len(track_ids) > 1:
+    if include_parts and (len(track_ids) > 1 or include_single_part):
         specs.extend((name, [idx]) for idx, name in enumerate(track_names))
 
     files = {}
@@ -184,10 +186,10 @@ def build_views_from_gpif(gpif_bytes: bytes, system_rows=None, include_parts: bo
     return files
 
 
-def rebuild_gp(src: Path, dst: Path) -> int:
+def rebuild_gp(src: Path, dst: Path, include_single_part: bool = False) -> int:
     with zipfile.ZipFile(src, "r") as zin:
         gpif = zin.read("Content/score.gpif")
-        new_views = build_views_from_gpif(gpif)
+        new_views = build_views_from_gpif(gpif, include_single_part=include_single_part)
         existing = {k: zin.read(k) for k in zin.namelist()}
     view_ids = sorted(
         int(Path(k).stem) for k in new_views if k.startswith("Content/ScoreViews/") and k.endswith(".gpsv")
@@ -212,10 +214,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("source", type=Path, help="input .gp file (read-only)")
     ap.add_argument("-o", "--output", type=Path, required=True, help="output .gp copy with rebuilt views")
+    ap.add_argument("--single-part", action="store_true", help="also emit a dedicated part view for single-track scores")
     args = ap.parse_args()
     if args.source.resolve() == args.output.resolve():
         ap.error("refusing to overwrite source in-place; write to a new output path")
-    n = rebuild_gp(args.source, args.output)
+    n = rebuild_gp(args.source, args.output, include_single_part=args.single_part)
     print(f"Rebuilt {n} ScoreViews -> {args.output}")
 
 

@@ -113,6 +113,19 @@ class Score(unittest.TestCase):
         self.assertEqual(Counter(gp.glyphs(gp.wire(part1))), Counter({(1, 0, 1, 0): 1}))
         self.assertEqual(gv.build_part_configuration([2, 1, 1])[:4], struct.pack('>I', 3))
         self.assertEqual(gv.build_layout_configuration(3)[:6], bytes.fromhex('000000030100'))
+        single_gpif = (
+            b'<GPIF><Score><ScoreSystemsLayout>1</ScoreSystemsLayout></Score>'
+            b'<MasterTrack><Tracks>0</Tracks></MasterTrack>'
+            b'<Tracks><Track id="0"><Name>Solo</Name></Track></Tracks>'
+            b'<MasterBars><MasterBar><Bars>0</Bars></MasterBar></MasterBars>'
+            b'<Bars><Bar id="0"><Voices>0 -1 -1 -1</Voices></Bar></Bars>'
+            b'<Voices><Voice id="0"><Beats>0</Beats></Voice></Voices>'
+            b'<Beats><Beat id="0"><Chord><![CDATA[0]]></Chord></Beat></Beats></GPIF>'
+        )
+        views = gv.build_views_from_gpif(single_gpif, include_single_part=True)
+        self.assertIn('Content/ScoreViews/1.gpsv', views)
+        self.assertIn('Content/ScoreViews/2.gpsv', views)
+        self.assertEqual(Counter(gp.glyphs(gp.wire(views['Content/ScoreViews/2.gpsv']))), Counter({(0, 0, 0, 0): 1}))
 
 
 class Audition(unittest.TestCase):
@@ -139,3 +152,6 @@ class Audition(unittest.TestCase):
             self.assertTrue(aud.inspect_audition(clean, sample_rate=8000)['ok'])
             self.assertFalse(aud.inspect_audition(clipped, sample_rate=8000)['ok'])
             self.assertFalse(aud.inspect_audition(silent, sample_rate=8000)['ok'])
+            self.assertFalse(
+                aud.inspect_audition(clean, sample_rate=8000, end_sec=0.01, max_right_tail_db=-40.0)['ok']
+            )
