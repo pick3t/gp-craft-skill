@@ -47,4 +47,4 @@ python3 scripts/gp8_validate.py --json --audio-seconds 120 practice.gp
 
 ## 维护约定
 
-每次本地修改本 Skill 并验证通过后，立即在本 Skill 的独立仓库 `main` 分支执行 `git commit -m "说明本次修改" && git push origin main`。先跑 skill-creator 的 `quick_validate.py` 与相关正反例，确认 origin 指向预期私有仓库，只暂存审过的通用文档和源码并检查暂存差异。推送后核对本地与远端 SHA。禁止推送素材、用户文件、凭据或个人路径。若仓库不符、权限失效或推送冲突，保留本地改动并报告，不强推。普通制谱任务不改动或发布技能仓库。
+普通制谱只在项目目录工作。维护技能时，在技能根目录运行单测、`npm run check` 和可用的 skill-creator `quick_validate.py`。只暂存审过的通用文档和源码，检查暂存差异。禁止推送素材、用户文件、凭据或个人路径。仅在获授权发布时核对目标仓库和分支，推送后比对本地与远端 SHA。仓库不符、权限失效或推送冲突时保留本地改动并报告，不强推。
