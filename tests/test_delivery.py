@@ -10,9 +10,16 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+import math
+import struct
+import wave
+from collections import Counter
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
+import audition_check as aud
 import finalize as fin
 import gp8_validate as gp
+import gpsv_views as gv
 
 
 class Delivery(unittest.TestCase):
@@ -78,6 +85,12 @@ class Delivery(unittest.TestCase):
             self.run_action()
 
 
+    def test_discrepancies_protected(self):
+        (self.root/'discrepancies.md').write_text('# Notes\n', encoding='utf8')
+        with self.assertRaises(ValueError):
+            fin.inventory(self.root, ['discrepancies.md'], self.keep)
+
+
 class Score(unittest.TestCase):
     def test_cdata(self):
         parts=gp.raw_chords(b'<Beats><Beat id="1"><Chord><![CDATA[2]]></Chord></Beat><Beat id="2"><Chord>3</Chord></Beat></Beats>')
@@ -87,3 +100,42 @@ class Score(unittest.TestCase):
     def test_repeat_order(self):
         bars=ET.fromstring('<Bars><B><Repeat start="true"/></B><B><AlternateEndings>1</AlternateEndings><Repeat end="true" count="2"/></B><B><AlternateEndings>2</AlternateEndings></B></Bars>')
         self.assertEqual(gp.simple_order(list(bars)),[0,1,0,2])
+
+    def test_gpsv_views_roundtrip(self):
+        bar_beats = {(0, 0): 2, (0, 1): 1, (1, 0): 1, (1, 1): 2}
+        chords = {(0, 0, 1), (1, 1, 0)}
+        rows = [(0, 2)]
+        full = gv.build_score_view('Full score', [0, 1], bar_beats, chords, rows, 2)
+        part0 = gv.build_score_view('Lead', [0], bar_beats, chords, rows, 2)
+        part1 = gv.build_score_view('Rhythm', [1], bar_beats, chords, rows, 2)
+        self.assertEqual(Counter(gp.glyphs(gp.wire(full))), Counter({(0, 0, 0, 1): 1, (1, 0, 1, 0): 1}))
+        self.assertEqual(Counter(gp.glyphs(gp.wire(part0))), Counter({(0, 0, 0, 1): 1}))
+        self.assertEqual(Counter(gp.glyphs(gp.wire(part1))), Counter({(1, 0, 1, 0): 1}))
+        self.assertEqual(gv.build_part_configuration([2, 1, 1])[:4], struct.pack('>I', 3))
+        self.assertEqual(gv.build_layout_configuration(3)[:6], bytes.fromhex('000000030100'))
+
+
+class Audition(unittest.TestCase):
+    def _write_wav(self, path: Path, amp_l: float, amp_r: float, sr: int = 8000, n: int = 800):
+        with wave.open(str(path), 'wb') as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            frames = bytearray()
+            for i in range(n):
+                s = math.sin(2 * math.pi * 440 * i / sr)
+                l = max(-32768, min(32767, int(round(s * amp_l * 32767))))
+                r = max(-32768, min(32767, int(round(s * amp_r * 32767))))
+                frames += struct.pack('<hh', l, r)
+            w.writeframes(bytes(frames))
+
+    def test_audition_clean_clip_and_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            clean, clipped, silent = p/'clean.wav', p/'clip.wav', p/'silent.wav'
+            self._write_wav(clean, 0.5, 0.4)
+            self._write_wav(clipped, 1.0, 0.4)
+            self._write_wav(silent, 0.5, 0.0)
+            self.assertTrue(aud.inspect_audition(clean, sample_rate=8000)['ok'])
+            self.assertFalse(aud.inspect_audition(clipped, sample_rate=8000)['ok'])
+            self.assertFalse(aud.inspect_audition(silent, sample_rate=8000)['ok'])

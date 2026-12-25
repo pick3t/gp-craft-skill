@@ -27,8 +27,9 @@ description: >-
 
 ## 成品和验收
 
-- 单曲正式成品只含最终 `<Song>.gp`、有伴奏时的 `comping.pdf`、排谱时的 `preview.pdf`。Mode 1/2 默认交 GP，Mode 3 编配实音时加伴奏分谱，Mode 4 交全谱预览。多模式保留最后一版。指板 HTML/PDF 属于 5Zone，联动时一并保护。
-- comparison.pdf、裁图、渲染图、试听、DSL、构建脚本、日志与杂项 Markdown 均为过程文件。将原谱冲突、候选读法、原页及展开小节拍位直接写进回复。依据用户最新 GP 修错，避免用旧 DSL 整体覆盖手改。
+- 单曲正式成品只含最终 `<Song>.gp`、有伴奏时的 `comping.pdf`、排谱时的 `preview.pdf`，以及**当存在原谱冲突或存疑时的独立 `discrepancies.md`**（便于用户逐条对照）。Mode 1/2 默认交 GP，Mode 3 编配实音时加伴奏分谱，Mode 4 交全谱预览。多模式保留最后一版。指板 HTML/PDF 属于 5Zone，联动时一并保护。
+- comparison.pdf、裁图、渲染图、试听、DSL、构建脚本、日志与过程笔记均为过程文件。存在原谱冲突、候选读法或推定指法时，**单独输出 `discrepancies.md`**（含原页、谱行、原→线性小节、拍位、TAB/五线谱/录音依据与采用结论），并在交付回复中摘要列出；无存疑则不生成空文件。依据用户最新 GP 修错，避免用旧 DSL 整体覆盖手改。
+- 多曲目专辑/总谱 PDF 采用两层目录：`_album_shared/`（只读总谱、无损页图 `pages/`、`pages.json` 哈希与 `album_index.json/md`）与单曲独立目录。`_album_shared/` 绝不进入任何单曲清理清单。
 - **等用户在 GP8 实机确认无误后**，再按[交付和回收站流程](references/workflows.md#交付和回收站)用 [finalize.py](scripts/finalize.py) 清理。验收前只登记和预演。只允许通过 `gio trash` 处理本任务清单中的未变项，禁止对目录按白名单取反清空，原件和未知文件不碰。
 - 结构体检与清单工具只需 Python 3.9+ 标准库，移入回收站需 GIO。拆图用 Poppler，对轨用 FFmpeg；排谱和读回用 Node.js 18+。在技能根目录运行 `npm run setup` 拉取渲染依赖与 Chromium，`npm run check` 离线实测。各模式见[依赖](references/workflows.md#依赖)。
 

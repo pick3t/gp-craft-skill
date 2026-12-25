@@ -50,6 +50,8 @@ def deliverables(args):
         names.add('preview.pdf')
     if args.comping:
         names.add('comping.pdf')
+    if args.discrepancies:
+        names.add('discrepancies.md')
     if args.atlas:
         if Path(args.atlas).name != args.atlas or args.atlas in ('.', '..'):
             raise ValueError("--atlas expects a filename prefix")
@@ -70,6 +72,9 @@ def deliverables(args):
             body = p.read_text(encoding='utf8').lower()
             if '<html' not in body or '</html>' not in body:
                 raise ValueError(f"incomplete HTML: {name}")
+        elif p.suffix == '.md':
+            if not p.read_text(encoding='utf8').strip():
+                raise ValueError(f"empty Markdown: {name}")
         keep[name] = fingerprint(p)
     cmd = [sys.executable, str(Path(__file__).with_name('gp8_validate.py')), '--strict']
     if args.linear:
@@ -86,7 +91,7 @@ def inventory(root, names, keep):
     result = {}
     for rel in names:
         p = checked_path(root, rel)
-        if rel in keep or p.name in ('preview.pdf','comping.pdf') and p.parent == root:
+        if rel in keep or p.name in ('preview.pdf','comping.pdf','discrepancies.md') and p.parent == root:
             raise ValueError(f"protected output: {rel}")
         if p.parent == root and p.name.endswith(('_5zone_fretboard.html','_5zone_fretboard.pdf')):
             raise ValueError(f"protected atlas: {rel}")
@@ -168,6 +173,8 @@ def main():
     ap.add_argument('--manifest', required=True, type=Path)
     ap.add_argument('--preview', action='store_true')
     ap.add_argument('--comping', action='store_true')
+    ap.add_argument('--discrepancies', action='store_true',
+                    help='protect discrepancies.md when printed conflicts/doubts exist')
     ap.add_argument('--atlas', metavar='SONG')
     ap.add_argument('--linear', action='store_true')
     for option in ('expect-bars','expect-chords','expect-attacks','comping-track','comping-voice'):
