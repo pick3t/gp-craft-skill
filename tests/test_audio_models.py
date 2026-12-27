@@ -76,6 +76,11 @@ class RealModels(unittest.TestCase):
             self.assertEqual(validation["readback"]["same_string_collisions"], 0)
             self.assertTrue(read_json(out / "uncertain_regions.json")["regions"])
             self.assertEqual(read_json(out / "timeline.json")["frames"], RATE * 24)
+            events = read_json(out / "guitar_events.json")["events"]
+            self.assertTrue(events)
+            for e in events:
+                self.assertTrue(1 <= e["string"] <= 6 and 0 <= e["fret"] <= 24)
+                self.assertLess(e["onset_sec"], e["offset_sec"])
             # Recompile the very same detections without invoking either model backend.
             (out / "draft.gp").rename(out / "first.gp")
             compile_job(job)

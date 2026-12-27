@@ -26,7 +26,10 @@ def normalized(value):
 
 
 def inspect(path, data, terms):
-    if (path.suffix not in TEXT and str(path) not in ("LICENSE", ".gitignore")) or b"\0" in data:
+    if (
+        path.suffix not in TEXT
+        and path.as_posix() not in ("LICENSE", ".gitignore", "scripts/audio_to_gp8/review.html")
+    ) or b"\0" in data:
         return {"binary or unapproved type"}
     try:
         text = path.as_posix() + "\n" + data.decode("utf-8")

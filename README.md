@@ -50,7 +50,7 @@ python3 -m scripts.audio_to_gp8 run ../recording.wav ../take \
   --core-python "$CORE" --basic-python "$BASIC" --checkpoints "$MODELS" --device auto
 ```
 
-先看 `../take/out/uncertain_regions.json`，再听 `audition.flac` 并编辑 `draft.gp`。成品包含录音。可选的[离线 A/B 审听](references/audio-transcription.md#离线盲听)需要另一份同时间轴的候选音频。
+先看 `../take/out/uncertain_regions.json`，再听 `audition.flac` 并编辑 `draft.gp`。成品包含录音。可选的[离线 A/B 审听](references/audio-transcription.md#离线盲听)可用同时间轴的两份吉他事件表生成完整乐句，在同步 TAB 和音高图中定位争议音。也可直接对照备选音频。
 
 历史盲测共 11 首，其中 3 首在算法冻结后独立留出。该组节拍 F1 为 98.48%，小节首拍 F1 为 65.71%，50 ms 窗口实音起音 F1 为 41.89%。尤其要防止全曲小节线错一拍。详见[统计边界与复核点](references/audio-transcription.md#能力与人工复核)。
 

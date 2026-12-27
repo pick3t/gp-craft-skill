@@ -26,3 +26,4 @@ __pycache__/
 !/scripts/audio_to_gp8/mir/*.py
 !/requirements/
 !/requirements/audio-*.txt
+!/scripts/audio_to_gp8/review.html

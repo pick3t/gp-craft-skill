@@ -112,6 +112,7 @@ def readback():
                             p=p,
                             vel=vel,
                             string=ps.get("String"),
+                            fret=ps.get("Fret"),
                             curve=[],
                             vib=item.findtext("Vibrato"),
                             pm="PalmMuted" in ps,
@@ -277,9 +278,53 @@ def synth(n, ti):
     return env * y
 
 
+def guitar_events(data, parts):
+    """Export attacks after GPIF tie merging on the same clock as the audition."""
+    events = []
+    for track, notes in zip(parts, data):
+        if track not in ("Lead Guitar", "Rhythm Guitar"):
+            continue
+        for n in notes:
+            tags = [
+                tag
+                for field, tag in (
+                    ("vib", "Vibrato"),
+                    ("pm", "PM"),
+                    ("hopo", "H-P"),
+                    ("slide", "Slide"),
+                    ("curve", "Bend"),
+                )
+                if n.get(field)
+            ]
+            curve = [[t / rate, semitones * 100] for t, semitones in n["curve"]]
+            if "to" in n:
+                curve.extend(
+                    [
+                        [max(n["a"] / rate, n["b"] / rate - 0.074), 0],
+                        [n["b"] / rate, 100 * (n["to"] - n["p"])],
+                    ]
+                )
+                curve.sort()
+            events.append(
+                dict(
+                    track_id=track,
+                    instrument="guitar",
+                    onset_sec=n["a"] / rate,
+                    offset_sec=n["b"] / rate,
+                    sounding_pitch=n["p"],
+                    pitch_curve=curve,
+                    articulation=tags,
+                    string=6 - int(n["string"]),
+                    fret=int(n["fret"]),
+                )
+            )
+    return dict(events=events)
+
+
 def main():
     st = time.monotonic()
     data, audit = readback()
+    write_json("../out/guitar_events.json", guitar_events(data, audit["parts"]))
     print(audit)
     x, r = sf.read("../input/input.wav", dtype="float32")
     if r != rate:

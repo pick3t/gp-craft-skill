@@ -68,6 +68,7 @@ python3 -m scripts.audio_to_gp8 finish ../split-run
 | `draft.gp` | 可编辑初稿，包含录音，交付前核对授权 |
 | `timeline.json` | 每小节起始帧、末端边界、速度、拍号及弱起。秒数为帧号除以 44100 |
 | `uncertain_regions.json` | `first_bar` 从 1 起算，`start_s`、`end_s` 定位，`reasons` 记录复核原因。支持度只衡量信号一致性 |
+| `guitar_events.json` | 从 GPIF 读回并合并延音的吉他事件，供盲听时对照两份乐句 |
 | `audition.flac` | 左侧原音，右侧按 GPIF 重合成。先听强拍，再听音头、延音和放弦 |
 | `pipeline_manifest.json` | 代码与输入哈希、参数、实际后端、拍速候选、各轨起音、读回和验收结果 |
 
@@ -75,13 +76,25 @@ python3 -m scripts.audio_to_gp8 finish ../split-run
 
 ## 离线盲听
 
-准备一份同起点、同长度的备选合成，按复核清单生成本地 HTML。若备选也是左右对照试听，加 `--right` 只取右声道。
+用装有 NumPy 的解释器和宿主 FFmpeg 生成卡片。推荐对照两份同时间轴的吉他事件表。第二份可来自另一次转谱或人工修订。
 
 ```sh
-python3 -m scripts.audio_to_gp8 cards ../take ../alternate.wav ../review --limit 8
+"$CORE" -m scripts.audio_to_gp8 cards ../take ../alternate/out/guitar_events.json ../review --limit 8
 ```
 
-每张卡含原音和两份等 RMS 的单声道候选，A/B 顺序逐卡独立随机化，支持变速和锁票导出。只向获授权的评委提供 `review.html`，保管人另存 `private.json`。用匹配的 `id` 对照投票数组和从 1 起算的 `draft` 映射。变速保调取决于本地播放器。离线页内嵌真实音频，勿上传到公共仓库。
+首份默认读取 `../take/out/guitar_events.json`，旧任务可用 `--events ../first.json` 指定。两份 JSON 各含 `events` 数组，每个起音包含 `onset_sec`、`offset_sec`（原录音绝对秒）、`sounding_pitch`（实音 MIDI）、`string`（高音弦为 1）、`fret`，可附 `track_id`、`voice`、`articulation` 与 `pitch_curve`（绝对秒和相对音分组成的点列）。先合并延音。默认分轨为 `work/stems/guitar.wav`，可用 `--stem ../guitar.wav` 指定独立分轨。
+
+每个复核区间最多选择一对起音相近、音高、时值或技巧有差异的事件。题数允许且两份谱存在一致位置时，混入 1–2 道抽查题。每题独立随机分配 A/B。两边使用同一拨弦器和相同的前后音符，仅更换橙框内的目标音。通常截取 2.5–4 秒，长音或休止处保留真实间隔，速弹保留密集的音符。合成主要演示音高、时间、弯音曲线和部分发音变化，不能复原所有演奏音色。
+
+只有备选音频时也可以运行以下命令。若备选文件是左右对照试听，加 `--right` 只取右声道。这时保留两份原有合成音频，目标为整段复核区间，音高与 TAB 是单声部估计。和弦、多声部与持续弯音可能导致误判。缺少独立分轨时分轨按钮不可用。
+
+```sh
+"$CORE" -m scripts.audio_to_gp8 cards ../take ../alternate.wav ../audio-review --limit 8
+```
+
+双击 `review.html`，戴耳机切听原曲、分轨、纯 A、纯 B、左原曲右 A 或左原曲右 B。各路按综合响度匹配。100%、75%、50% 均预制保调音频。灰点为估计基频，橙色徽章标出待判品号。点图跳听，或只循环目标前后各 0.5 秒。全部投票后锁定并导出 JSON，再载入保管人单独保存的 `private.json` 揭晓版本。只向获授权的评委提供 HTML，页面内嵌真实录音，勿上传公共仓库。
+
+投票沿用 `id` 和 `votes` 数组。选 A、选 B、两者都对、两者都错、无法判断依次对应 `A`、`B`、`both_right`、`both_wrong`、`unsure`。密钥的 `draft` 映射从 1 起算。`cards.reveal(key, ballot)` 可读旧票，旧的「相同」保留为 `equal`，不计作两者都对。
 
 ## 能力与人工复核
 

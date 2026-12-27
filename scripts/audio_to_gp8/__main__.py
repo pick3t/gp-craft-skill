@@ -14,7 +14,7 @@ ROOT = PACKAGE.parent.parent
 
 
 def code_hashes():
-    files = sorted(p for p in (ROOT / "scripts").rglob("*") if p.suffix in (".py", ".cjs"))
+    files = sorted(p for p in (ROOT / "scripts").rglob("*") if p.suffix in (".py", ".cjs", ".html"))
     return {p.relative_to(ROOT).as_posix(): digest(p) for p in files}
 
 
@@ -54,12 +54,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmds = parser.add_subparsers(dest="action", required=True)
     cmds.add_parser("preflight", help="test host codecs and alphaTab in memory")
-    review = cmds.add_parser("cards", help="blind review against an alternate synchronized render")
+    review = cmds.add_parser(
+        "cards", help="blind review against synchronized guitar events (JSON) or audio"
+    )
     review.add_argument("job", type=Path)
     review.add_argument("alternate", type=Path)
     review.add_argument("destination", type=Path)
     review.add_argument(
         "--right", action="store_true", help="use the alternate audition’s right channel"
+    )
+    review.add_argument(
+        "--events", type=Path, help="first event JSON (default: out/guitar_events.json)"
+    )
+    review.add_argument(
+        "--stem", type=Path, help="independent guitar audio (default: work/stems/guitar.wav)"
     )
     review.add_argument("--limit", type=int, default=10)
     for action in ("prepare", "run", "finish"):
@@ -85,7 +93,15 @@ def main():
         if args.action == "cards":
             from .cards import cards
 
-            cards(args.job, args.alternate, args.destination, right=args.right, limit=args.limit)
+            cards(
+                args.job,
+                args.alternate,
+                args.destination,
+                right=args.right,
+                limit=args.limit,
+                events=args.events,
+                stem=args.stem,
+            )
             return
         codecs = preflight()
         command(["node", str(PACKAGE / "readback.cjs")], timeout=30)

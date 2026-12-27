@@ -17,7 +17,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from scripts.audio_to_gp8 import media, worker
-from scripts.audio_to_gp8.cards import cards
+from scripts.audio_to_gp8.cards import cards, questions, reveal
 from scripts.audio_to_gp8.common import (
     RATE,
     check_model,
@@ -28,6 +28,7 @@ from scripts.audio_to_gp8.common import (
 )
 from scripts.audio_to_gp8.compiler import compile_score
 from scripts.audio_to_gp8.frets import TUNING, fret, optimize
+from scripts.audio_to_gp8.phrase_review import RATES, SR, caption, window
 from scripts.audio_to_gp8.report import readback, uncertain_regions
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -345,6 +346,10 @@ class Integration(unittest.TestCase):
             self.job / "out/uncertain_regions.json",
             dict(regions=[dict(start_s=0.25, end_s=0.5), dict(start_s=0.75, end_s=1)]),
         )
+        # No-separation jobs store a copy of the mix under the stem filename.
+        (self.job / "work/stems").mkdir()
+        shutil.copyfile(self.source, self.job / "work/stems/guitar.wav")
+        write_json(self.job / "work/core.json", dict(separation=False))
         directory = self.root / "review"
         with patch("secrets.randbelow", side_effect=[0, 1]):
             cards(self.job, self.source, directory)
@@ -355,10 +360,159 @@ class Integration(unittest.TestCase):
         for text in ("private-name", "fixture-only", "private.json", "http:", "https:", "draft"):
             self.assertNotIn(text, html)
         clips = re.findall(r"data:audio/wav;base64,([^\"]+)", html)
-        self.assertEqual(len(clips), 6)
-        for encoded in clips:
+        self.assertEqual(len(clips), 36)
+        self.assertIn("音高与 TAB 为单声部估计", html)
+        self.assertIn("未提供独立分轨", html)
+        self.assertEqual((directory / "private.json").stat().st_mode & 0o777, 0o400)
+        for i, encoded in enumerate(clips):
             with wave.open(io.BytesIO(base64.b64decode(encoded)), "rb") as wav:
-                self.assertEqual((wav.getnchannels(), wav.getnframes()), (1, RATE // 4))
+                self.assertEqual(wav.getnchannels(), 1 + int(i % 6 >= 4))
+                self.assertEqual(wav.getframerate(), SR)
+                self.assertAlmostEqual(wav.getnframes() * RATES[(i // 6) % 3] / SR, 3.2, places=3)
+
+    def test_blind_event_phrases_and_stereo(self):
+        import numpy as np
+
+        from scripts.audio_to_gp8.cards import loudness
+
+        out = self.job / "out"
+        media.ffmpeg(
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.2*sin(440*PI*t)|0.3*sin(660*PI*t):d=4",
+            str(out / "audition.flac"),
+        )
+        write_json(out / "uncertain_regions.json", dict(regions=[dict(start_s=1.45, end_s=1.7)]))
+        first = [
+            dict(
+                onset_sec=t,
+                offset_sec=t + 0.19,
+                sounding_pitch=64,
+                string=2,
+                fret=5,
+                track_id="fixture-only",
+            )
+            for t in (0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5)
+        ]
+        other = first.copy()
+        other[5] = dict(
+            first[5],
+            sounding_pitch=65,
+            fret=6,
+            articulation=["Bend"],
+            pitch_curve=[[1.5, 0], [1.69, 100]],
+        )
+        write_json(out / "guitar_events.json", dict(events=first))
+        alternate = self.root / "private-name.json"
+        write_json(alternate, dict(events=other))
+        directory = self.root / "review"
+        subprocess.run(
+            [
+                *CLI,
+                "cards",
+                str(self.job),
+                str(alternate),
+                str(directory),
+                "--limit",
+                "2",
+                "--stem",
+                str(self.source),
+            ],
+            check=True,
+        )
+        key = read_json(directory / "private.json")
+        html = (directory / "review.html").read_text(encoding="utf-8")
+        self.assertEqual(sum(k["agreement"] for k in key["cards"].values()), 1)
+        for text in (
+            "fixture-only",
+            "private-name",
+            "draft",
+            "音高与 TAB 为单声部估计",
+            "http:",
+            "https:",
+        ):
+            self.assertNotIn(text, html)
+        for label in (
+            "目标对比区",
+            "推弦",
+            "E4 (329.6 Hz)",
+            "F4 (349.2 Hz)",
+            "共同出错",
+            "A/B 都对",
+            "A/B 都错",
+            "无法判断",
+            "both_wrong",
+            "both_right",
+            "requestAnimationFrame",
+            "左原曲 / 右 A",
+            "左原曲 / 右 B",
+            "±0.5s",
+        ):
+            self.assertIn(label, html)
+        self.assertEqual(html.count('class="band"'), 4)
+        self.assertEqual(html.count('class="fret focus"'), 4)
+        self.assertGreater(html.count('class="fret context"'), 12)
+        matrix = json.loads(re.search(r"const tracks=(.*);", html)[1])
+        for index, groups in enumerate(matrix):
+            self.assertEqual(len(groups), 3)
+            for group in groups:
+                self.assertEqual(len(group), 6)
+                clips = []
+                for uri in group:
+                    with wave.open(
+                        io.BytesIO(base64.b64decode(uri.split(",")[1], validate=True))
+                    ) as wav:
+                        pcm = (
+                            np.frombuffer(wav.readframes(wav.getnframes()), "<i2").astype(float)
+                            / 32768
+                        )
+                        self.assertLess(float(np.max(abs(pcm))), 0.89)
+                        clips.append(pcm.reshape(-1, wav.getnchannels()).squeeze())
+                self.assertEqual(len({len(x) for x in clips}), 1)
+                self.assertLess(np.ptp([loudness(c) for c in clips]), 0.1)
+                for stereo, side in zip(clips[4:], clips[2:4]):
+                    self.assertGreater(np.corrcoef(stereo[:, 0], clips[0])[0, 1], 0.999)
+                    self.assertGreater(np.corrcoef(stereo[:, 1], side)[0, 1], 0.999)
+                if key["cards"][str(index)]["agreement"]:
+                    self.assertTrue(np.array_equal(clips[2], clips[3]))
+                else:
+                    self.assertGreater(np.corrcoef(clips[2][:SR], clips[3][:SR])[0, 1], 0.999)
+                    self.assertLess(np.corrcoef(clips[2], clips[3])[0, 1], 0.98)
+
+
+class Ballots(unittest.TestCase):
+    def test_old_and_new_ballots(self):
+        key = dict(id="1", draft={"1": "A", "2": "B"})
+        for votes in (["both_wrong", "both_right"], ["相同", "无法判断"], ["equal", "unsure"]):
+            out = reveal(key, dict(id="1", votes=votes))
+            self.assertTrue(all(r["chosen"] is None for r in out))
+        self.assertEqual(
+            [r["chosen"] for r in reveal(key, dict(id="1", votes=["A", "A"]))],
+            ["draft", "alternate"],
+        )
+        for ballot in (
+            dict(id="2", votes=["A", "B"]),
+            dict(id="1", votes=["A"]),
+            dict(id="1", votes=["A", "bad"]),
+        ):
+            with self.assertRaises(ValueError):
+                reveal(key, ballot)
+
+    def test_window_rests_and_voice_filter(self):
+        n = dict(onset_sec=1.5, offset_sec=1.7, string=2, fret=5, sounding_pitch=64, track_id=0)
+        other = dict(n, sounding_pitch=65, fret=6, articulation=["private-name"])
+        self.assertNotIn("private-name", caption(other))
+        before = [dict(n, onset_sec=t, offset_sec=t + 0.3) for t in (0.4, 0.7, 1, 1.3)]
+        after = [dict(n, onset_sec=t, offset_sec=t + 0.19) for t in (2, 2.3)]
+        streams = [before + [n, dict(before[0], track_id=1)], [other] + after]
+        start, length, lo, hi, context = window([n, other], streams, 4)
+        self.assertEqual(len(context), 6)
+        self.assertTrue(all(e["offset_sec"] <= lo or e["onset_sec"] >= hi for e in context))
+        self.assertTrue(0 <= start <= lo < hi <= start + length <= 4)
+        self.assertEqual(questions(streams, [(1.4, 1.75)], 1), [([n, other], False)])
+        with self.assertRaises(ValueError):
+            window([n, other], streams, 1)
 
 
 class PublicFiles(unittest.TestCase):
@@ -376,5 +530,11 @@ class PublicFiles(unittest.TestCase):
             inspect(Path("source.py"), b".".join([b"192", b"168", b"1", b"2"]), terms),
         )
         self.assertTrue(inspect(Path("file.gp"), b"PK", terms))
+        self.assertTrue(inspect(Path("review.html"), b"generated", terms))
+        template = Path("scripts/audio_to_gp8/review.html")
+        self.assertFalse(inspect(template, b"@@CARDS@@", terms))
+        self.assertIn(
+            "embedded resource", inspect(template, b"data:audio/wav;base64," + b"A" * 90, terms)
+        )
         self.assertTrue(inspect(Path("source.py"), bytes([0, 3, 8]), terms))
         self.assertFalse(inspect(Path("source.py"), b"pass", terms))
