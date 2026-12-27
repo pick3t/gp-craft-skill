@@ -2,7 +2,7 @@
 name: gp-craft-skill
 description: >-
   Create, repair, validate and publish Guitar Pro 8 (.gp) scores from scan/photo PDFs,
-  tablature or existing GPIF. Use for 照片转谱、乐谱校对、音频嵌入与逐小节对轨、
+  tablature or existing GPIF, including multi-instrument scores with bass, drums and keyboards. Use for 照片转谱、乐谱校对、音频嵌入与逐小节对轨、
   反复展开、和弦名不显示、Voice 2 或分轨伴奏、alphaTab 离线排谱、多版本标注对照与制谱验收后的回收站清理。
   For pure fretboard analysis or improvisation coaching, use a music teaching skill instead.
 ---
@@ -24,6 +24,7 @@ description: >-
 - 分开记录原谱事实、演奏编配、推定与存疑。不要重新编译用户整份谱来修一个局部标记。优先保留未改 XML 片段、CDATA、样式、音轨与资源字节。
 - 使用下方只读脚本检查输入与成品。脚本只做结构体检。转谱仍需看图验音，对轨仍需听辨，原生专有功能仍需 GP8 复核。报告交付路径、实际测试、未验证项及关键小节，避免把操作日志当作答复。
 - 需要 5Zone 时才联动同级 `5zone-skill` 的规则和 `scripts/zone_map.py`。缺少该技能时照常按和声、调弦和声部连接编配，勿虚构 Zone 归属。
+- 多乐器先查[坑 7、8](references/gp8-pitfalls.md#坑-7--错误乐器类型导致打开崩溃错误-tab-显示产生异常品号)。按[多乐器视图和试听检查](references/workflows.md#多乐器视图和试听检查)核对乐器类型、轨内发音与音色、通道和各视图。使用 `scripts/gpsv_views.py` 重建副本，交付前对成品运行严格体检。
 
 ## 成品和验收
 
@@ -31,7 +32,7 @@ description: >-
 - comparison.pdf、裁图、渲染图、试听、DSL、构建脚本、日志与过程笔记均为过程文件。存在原谱冲突、候选读法或推定指法时，**单独输出 `discrepancies.md`**（含原页、谱行、原→线性小节、拍位、TAB/五线谱/录音依据与采用结论），并在交付回复中摘要列出；无存疑则不生成空文件。依据用户最新 GP 修错，避免用旧 DSL 整体覆盖手改。
 - 多曲目专辑/总谱 PDF 采用两层目录：`_album_shared/`（只读总谱、无损页图 `pages/`、`pages.json` 哈希与 `album_index.json/md`）与单曲独立目录。`_album_shared/` 绝不进入任何单曲清理清单。
 - **等用户在 GP8 实机确认无误后**，再按[交付和回收站流程](references/workflows.md#交付和回收站)用 [finalize.py](scripts/finalize.py) 清理。验收前只登记和预演。只允许通过 `gio trash` 处理本任务清单中的未变项，禁止对目录按白名单取反清空，原件和未知文件不碰。
-- 结构体检与清单工具只需 Python 3.9+ 标准库，移入回收站需 GIO。拆图用 Poppler，对轨用 FFmpeg；排谱和读回用 Node.js 18+。在技能根目录运行 `npm run setup` 拉取渲染依赖与 Chromium，`npm run check` 离线实测。各模式见[依赖](references/workflows.md#依赖)。
+- 结构体检与清单工具只需 Python 3.9+ 标准库，移入回收站需 GIO。拆图用 Poppler，对轨与试听用 ffprobe、ffmpeg。排谱和读回用 Node.js 18+。在技能根目录运行 `npm run setup` 拉取渲染依赖与 Chromium，`npm run check` 离线实测。各模式见[依赖](references/workflows.md#依赖)。
 
 ## 体检入口
 
@@ -47,4 +48,4 @@ python3 scripts/gp8_validate.py --json --audio-seconds 120 practice.gp
 
 ## 维护约定
 
-普通制谱只在项目目录工作。维护技能时，在技能根目录运行单测、`npm run check` 和可用的 skill-creator `quick_validate.py`。只暂存审过的通用文档和源码，检查暂存差异。禁止推送素材、用户文件、凭据或个人路径。仅在获授权发布时核对目标仓库和分支，推送后比对本地与远端 SHA。仓库不符、权限失效或推送冲突时保留本地改动并报告，不强推。
+普通制谱只在项目目录工作。维护技能时，在技能根目录运行 `python3 -m unittest`（完整音频集成测试需 FFmpeg）、`npm run check` 和可用的 skill-creator `quick_validate.py`。只暂存审过的通用文档和源码，检查暂存差异。禁止推送素材、用户文件、凭据或个人路径。仅在获授权发布时核对目标仓库和分支，推送后比对本地与远端 SHA。仓库不符、权限失效或推送冲突时保留本地改动并报告，不强推。

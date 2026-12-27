@@ -12,6 +12,7 @@
 !/scripts/*.cjs
 !/tests/
 !/tests/test_*.py
+!/tests/__init__.py
 node_modules/
 .cache/
 ms-playwright/

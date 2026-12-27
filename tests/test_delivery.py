@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import shutil
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -74,6 +75,12 @@ class Delivery(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fin.inventory(self.root,[path],self.keep)
 
+    def test_album_assets_protected(self):
+        (self.root / "_album_shared").mkdir()
+        for path in ("_album_shared", "proof/_album_shared/a"):
+            with self.assertRaisesRegex(ValueError, "shared album"):
+                fin.inventory(self.root, [path], self.keep)
+
     def test_missing_manifest(self):
         self.args.manifest=self.root.parent/'missing'
         with self.assertRaises(FileNotFoundError):
@@ -128,6 +135,7 @@ class Score(unittest.TestCase):
         self.assertEqual(Counter(gp.glyphs(gp.wire(views['Content/ScoreViews/2.gpsv']))), Counter({(0, 0, 0, 0): 1}))
 
 
+@unittest.skipUnless(shutil.which("ffprobe") and shutil.which("ffmpeg"), "FFmpeg tools required")
 class Audition(unittest.TestCase):
     def _write_wav(self, path: Path, amp_l: float, amp_r: float, sr: int = 8000, n: int = 800):
         with wave.open(str(path), 'wb') as w:
@@ -138,7 +146,7 @@ class Audition(unittest.TestCase):
             for i in range(n):
                 s = math.sin(2 * math.pi * 440 * i / sr)
                 l = max(-32768, min(32767, int(round(s * amp_l * 32767))))
-                r = max(-32768, min(32767, int(round(s * amp_r * 32767))))
+                r = max(-32768, min(32767, int(round(math.sin(2 * math.pi * 660 * i / sr) * amp_r * 32767))))
                 frames += struct.pack('<hh', l, r)
             w.writeframes(bytes(frames))
 

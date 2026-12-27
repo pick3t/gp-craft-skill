@@ -12,6 +12,13 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+if __package__:
+    from . import gp8_layout as layout
+    from .gp8_instruments import Instruments, check_diagram
+else:
+    import gp8_layout as layout
+    from gp8_instruments import Instruments, check_diagram
+
 CLOCK = 44100
 UNITS = {1: .5, 2: 1, 3: 1.5, 4: 2, 5: 3}
 DURATION = {"Long": 16, "DoubleWhole": 8, "Breve": 8, "Whole": 4,
@@ -102,7 +109,7 @@ def wire(blob):
 
 
 def one(msg, key, default=0):
-    return msg.get(key, [default])[0]
+    return msg[key][0] if msg.get(key) else default
 
 
 def descend(blob, *path):
@@ -113,24 +120,36 @@ def descend(blob, *path):
             yield from descend(child, *path[1:])
 
 
-def seat(blob):
+def address(blob):
     ref = wire(blob)
-    return one(ref, 1), one(ref, 2)
+    if any(len(ref[k]) > 1 or not isinstance(one(ref, k), int) for k in (1, 2, 3)):
+        raise ValueError("invalid staff address")
+    return tuple(one(ref, k) for k in (1, 2, 3))
+
+
+def seat(blob):
+    # Chord occurrence identity ignores the rendering mode.
+    return address(blob)[:2]
+
+
+def chord_keys(lane):
+    for side in (11, 12):
+        for item in descend(lane, side, 11, 9):
+            if one(wire(item), 9) == 10:
+                keys = list(descend(item, 1, 1))
+                if len(keys) != 1:
+                    raise ValueError("expected one type 10 object key")
+                yield wire(keys[0])
 
 
 def glyphs(view):
-    # GP8 type 10 uses a zero-based track/staff, master bar, beat slot address.
+    """Keep the public two-dimensional staff identity used by chord audits."""
     for system in view[4]:
         for lane in wire(system)[13]:
-            for side in (11, 12):
-                for item in descend(lane, side, 11, 9):
-                    if one(wire(item), 9) != 10:
-                        continue
-                    for key in descend(item, 1, 1):
-                        ref = wire(key)
-                        if one(ref, 1) != b"10" or 5 not in ref:
-                            raise ValueError("unsupported chord key")
-                        yield (*seat(one(ref, 2, b"")), one(ref, 3), one(wire(one(ref, 5)), 1))
+            for ref in chord_keys(lane):
+                if one(ref, 1) != b"10" or 5 not in ref:
+                    raise ValueError("unsupported chord key")
+                yield (*seat(one(ref, 2, b"")), one(ref, 3), one(wire(one(ref, 5)), 1))
 
 
 def duration(node):
@@ -217,21 +236,33 @@ class Audit:
                 self.rhythms[key] = duration(r)
             except (KeyError, ValueError) as e:
                 self.issue("RHYTHM", f"Rhythm {key} {e}")
-        self.staves = []
+        self.staves, self.staff_counts, self.boards = [], [], {}
+        self.slots, self.first_note, self.unmapped = {}, {}, defaultdict(list)
+        self.instruments = Instruments(self.issue, self.results["version"], self.results["revision"])
         ids = text(self.g, "MasterTrack/Tracks").split() or list(self.tables["Track"])
+        if len(set(ids)) != len(ids) or set(ids) != set(self.tables["Track"]):
+            self.issue("TRACK_ORDER", "MasterTrack must reference every track exactly once")
         for ti, key in enumerate(ids):
             track = self.resolve("Track", key, "MasterTrack")
             if track is None:
+                self.staff_counts.append(0)
                 continue
-            for si, staff in enumerate(track.findall("Staves/Staff") or [track]):
+            self.instruments.add(ti, track)
+            staves = track.findall("Staves/Staff") or [track]
+            self.staff_counts.append(len(staves))
+            for si, staff in enumerate(staves):
+                board = self.boards[ti, si] = layout.fretboard(staff)
+                self.instruments.info[-1]["tuning"].append(board[0])
                 items = 'Properties/Property[@name="DiagramCollection"]/Items/Item'
                 palette = {}
                 for item in staff.findall(items) or track.findall(items):
                     cid = item.get("id", "")
                     if not cid or cid in palette:
                         self.issue("DIAGRAM_ID", f"T{ti+1} S{si+1} id={cid!r}")
+                    check_diagram(item.find("Diagram"), board, f"T{ti+1} S{si+1} diagram {cid}", self.issue)
                     palette[cid] = item
                 self.staves.append((ti, si, palette))
+        self.results["tracks"] = self.instruments.info
         if not self.staves:
             self.issue("NO_TRACKS", "No readable track/staff")
 
@@ -244,7 +275,7 @@ class Audit:
             if voice != 0:
                 self.issue("CHORD_VOICE", where)
             if b.find("GraceNotes") is not None:
-                self.issue("GRACE_CHORD", where, "WARN")
+                self.issue("GRACE_CHORD", where)
             if cid not in palette:
                 self.issue("DIAGRAM_REF", f"{where} id={cid!r}")
                 continue
@@ -252,25 +283,40 @@ class Audit:
             self.names.add(item.get("name", ""))
             if not item.get("name", "").strip() or item.find("Diagram") is None:
                 self.issue("DIAGRAM_EMPTY", where)
-            if item.find('Diagram/Property[@name="ShowName"][@value="false"]') is not None:
+            if any(n.get("value") in ("false", "0") for n in item.findall('Diagram/Property[@name="ShowName"]')):
                 self.issue("NAME_HIDDEN", where)
 
     def read_voice(self, v, staff, i, vi, where, meter):
         refs = text(v, "Beats").split()
         length = Q(0)
+        pos = staff[:2]
+        if vi == 0:
+            self.slots[(*pos, i)] = len(refs)
         for slot, key in enumerate(refs):
+            if key == "-1":
+                continue
             loc = f"{where} beat#{slot+1}"
             beat = self.resolve("Beat", key, loc)
             if beat is None:
                 continue
             self.labels_at(beat, staff, i, vi, slot, loc)
+            self.instruments.beat((*pos, vi), beat, loc)
             comp = (staff[:2] == (self.opts.comping_track, 0)
                     and vi+1 == self.opts.comping_voice and beat.find("GraceNotes") is None
                     and beat.find("Slashed") is None)
             attacked = False
             for note in text(beat, "Notes").split():
+                if note == "-1":
+                    continue
                 item = self.resolve("Note", note, loc)
-                if (comp and item is not None and item.find('Tie[@destination="true"]') is None
+                if item is None:
+                    continue
+                self.first_note.setdefault(pos, loc)
+                self.instruments.note((*pos, vi), item, self.boards[pos], loc)
+                problem = layout.tab_error(item, self.boards[pos])
+                if problem:
+                    self.unmapped[pos].append(f"{loc} Note {note} {problem}")
+                if (comp and item.find('Tie[@destination="true"]') is None
                         and item.find('Properties/Property[@name="Muted"]') is None
                         and item.find('Properties/Property[@name="Fret"]') is not None):
                     attacked = True
@@ -328,6 +374,7 @@ class Audit:
                 if d <= 0 or (not free and d != used):
                     self.issue("DURATION", f"{where} {d} vs {used} quarter notes")
             self.lengths.append(used or meter)
+        self.instruments.finish()
         shared = {}
         for kind in ("Bar", "Voice", "Beat", "Note"):
             shared[kind] = sum(n > 1 for n in self.used[kind].values())
@@ -353,37 +400,179 @@ class Audit:
                             shared_ids=shared, chord_refs=count, chord_definitions=len(self.lexical),
                             labels_by_voice=dict(self.voices), chord_names=len(self.names))
 
-    def views(self, z):
-        checked, found, matches, diffs = set(), {}, set(), []
-        for name in z.namelist():
-            if not name.endswith(".gpsv"):
+    def check_tab(self, name, rows):
+        for t, s in sorted({(t, s) for t, s, n in rows if n == 1}):
+            pos = t, s
+            if (name, pos) in self.tab_checked or pos not in self.first_note:
                 continue
-            try:
-                view = wire(z.read(name))
-                if not view[4]:  # GP also writes name-only view stubs.
-                    continue
-                seats = {seat(one(wire(staff), 1, b"")) for staff in view[5]}
-                if not seats:
-                    raise ValueError("no staff mapping")
-                actual = Counter(glyphs(view))
-                checked |= seats
-                expected = Counter({k: n for k, n in self.labels.items() if k[:2] in seats})
-                found[Path(name).name] = sum(actual.values())
-                missing, extra = expected - actual, actual - expected
-                matches |= seats - {key[:2] for key in (*missing, *extra)}
-                diffs.extend([(name, missing, "GPSV_MISSING"), (name, extra, "GPSV_EXTRA")])
-            except (TypeError, ValueError, IndexError) as e:
-                self.issue("GPSV_UNKNOWN", f"{name} {e}", "WARN")
-        for name, diff, code in diffs:
+            self.tab_checked.add((name, pos))
+            if not self.boards[pos][0]:
+                self.issue("TAB_WITHOUT_TUNING", f"{name} {self.first_note[pos]}")
+            for problem in self.unmapped[pos]:
+                self.issue("TAB_NOTE_UNMAPPED", f"{name} {problem}")
+
+    def check_address(self, obj, field, name, where, expected=None):
+        if len(obj[field]) != 1:
+            self.issue("GPSV_SEAT_INVALID", f"{name} {where} expected one address")
+        row = address(one(obj, field, b""))
+        t, s, n = row
+        if (t, s) not in self.boards or n not in range(4):
+            self.issue("GPSV_SEAT_INVALID", f"{name} {where} {row}")
+        elif expected is not None and row != expected:
+            self.issue("GPSV_NOTATION_MISMATCH", f"{name} {where} {row} expected {expected}")
+        return row
+
+    def check_block(self, name, row, m, raw):
+        block = wire(raw)
+        slots = self.slots.get((*row[:2], m), 0)
+        if len(block[13]) != slots:
+            self.issue("GPSV_SLOT_INVALID", f"{name} {row} m{m+1} slots {len(block[13])} vs {slots}")
+        for i, node in enumerate([raw] + block[13], -1):
+            where = f"m{m+1}" + (f" beat#{i+1}" if i >= 0 else "")
+            keys = list(descend(node, 1, 1))
+            if len(keys) != 1:
+                self.issue("GPSV_SEAT_INVALID", f"{name} {where} expected one object key")
+            for key in keys:
+                obj = wire(key)
+                self.check_address(obj, 2, name, where, row)
+                if one(obj, 3) != m:
+                    self.issue("GPSV_BAR_INVALID", f"{name} {where} points to bar {one(obj, 3)}")
+                if (i < 0 and obj.get(5)) or (i >= 0 and (len(obj[5]) != 1 or
+                                                       one(wire(one(obj, 5)), 1) != i)):
+                    self.issue("GPSV_SLOT_INVALID", f"{name} {row} {where}")
+
+    def check_system(self, name, raw, rows, cursor, actual):
+        system = wire(raw)
+        start, count = one(system, 10), one(system, 11)
+        where = f"system m{start+1}"
+        if start != cursor or count <= 0 or start + count > len(self.bars):
+            self.issue("GPSV_SYSTEM_RANGE", f"{name} {where} start/count={start}/{count} expected {cursor}")
+        refs = list(descend(raw, 1, 1))
+        if len(refs) != 2:
+            self.issue("GPSV_SYSTEM_RANGE", f"{name} {where} expected two endpoints")
+        for ref, target, number in zip(refs, (rows[0], rows[-1]), (start, count)):
+            obj = wire(ref)
+            row = self.check_address(obj, 2, name, where)
+            if row != target or one(obj, 3) != number:
+                self.issue("GPSV_SYSTEM_RANGE", f"{name} {where} endpoint {row} expected {target}")
+        lanes = system[13]
+        # GP8 prefixes the staff lanes with a system-wide lane. Its empty
+        # address is also how protobuf encodes the first standard staff.
+        global_lane = bool(lanes and not one(wire(lanes[0]), 9, b"") and len(lanes) > len(rows))
+        visible = []
+        for i, lane in enumerate(lanes):
+            row = self.check_address(wire(lane), 9, name, where)
+            is_global = i == 0 and global_lane
+            if not is_global:
+                visible.append(row)
+            for obj in chord_keys(lane):
+                target = self.check_address(obj, 2, name, where + " chord", row)
+                first = next((r for r in rows if r[:2] == target[:2]), None)
+                if is_global or target != first:
+                    self.issue("GPSV_NOTATION_MISMATCH", f"{name} {where} chord on {target}")
+                m = one(obj, 3)
+                slot = one(wire(one(obj, 5, b"")), 1)
+                if (one(obj, 1) != b"10" or len(obj[5]) != 1 or not start <= m < start + count
+                        or slot >= self.slots.get((*target[:2], m), 0)):
+                    self.issue("GPSV_SLOT_INVALID", f"{name} {where} chord bar={m} slot={slot}")
+                actual[(*target[:2], m, slot)] += 1
+        if visible != rows:
+            self.issue("GPSV_NOTATION_MISMATCH", f"{name} {where} lanes={visible} expected {rows}")
+        self.check_tab(name, visible)
+        return start + count
+
+    def check_view(self, name, view, expected, tracks):
+        # GP8 can save a title stub, sometimes with stale staff metadata but no systems.
+        if not view[4]:
+            if not view.get(2) or view[3] or any(wire(s).get(2) for s in view[5]):
+                self.issue("GPSV_SYSTEM_RANGE", f"{name} missing systems")
+            return
+        rows = [self.check_address(wire(staff), 1, name, "staff") for staff in view[5]]
+        if not rows:
+            self.issue("GPSV_SEAT_INVALID", f"{name} no staff mapping")
+            return
+        if (len(rows) != len(set(rows)) or (expected is not None and expected != rows)
+                or list(dict.fromkeys(t for t, s, n in rows)) != tracks):
+            self.issue("GPSV_NOTATION_MISMATCH", f"{name} rows={rows} expected {expected or tracks}")
+        self.check_tab(name, rows)
+        for row, staff in zip(rows, view[5]):
+            blocks = wire(staff)[2]
+            if len(blocks) != len(self.bars):
+                self.issue("GPSV_BAR_INVALID", f"{name} {row} has {len(blocks)} bar blocks")
+            for m, raw in enumerate(blocks):
+                self.check_block(name, row, m, raw)
+        if len(view[3]) != len(self.bars):
+            self.issue("GPSV_BAR_INVALID", f"{name} expected {len(self.bars)} bars")
+        for m, raw in enumerate(view[3]):
+            bar = wire(raw)
+            if (one(bar, 1), one(bar, 2)) != (m, m + 1):
+                self.issue("GPSV_BAR_INVALID", f"{name} master bar {m}")
+        cursor, actual = 0, Counter()
+        for system in view[4]:
+            cursor = self.check_system(name, system, expected or rows, cursor, actual)
+        if cursor != len(self.bars):
+            self.issue("GPSV_SYSTEM_RANGE", f"{name} ends at {cursor}, expected {len(self.bars)}")
+        seats = {row[:2] for row in (expected or rows)}
+        wanted = Counter({k: n for k, n in self.labels.items() if k[:2] in seats})
+        for diff, code in ((wanted - actual, "GPSV_MISSING"), (actual - wanted, "GPSV_EXTRA")):
             for ti, si, bi, slot in diff.elements():
-                loc = f"{name} T{ti+1} S{si+1} m{bi+1} beat#{slot+1}"
-                if (ti, si) in matches:
-                    self.issue("GPSV_INCONSISTENT", loc, "WARN")
+                self.issue(code, f"{name} T{ti+1} S{si+1} m{bi+1} beat#{slot+1}")
+        self.results["gpsv_labels"][name] = sum(actual.values())
+        self.results["gpsv_rows"][name] = rows
+
+    def views(self, z):
+        self.results.update(gpsv_labels={}, gpsv_rows={})
+        self.tab_checked = set()
+        names = {f.filename: f.file_size for f in z.infolist()}
+        ntracks = len(self.staff_counts)
+        try:
+            ids = layout.view_ids(self.g, names)
+        except ValueError as e:
+            self.issue("GPSV_ID_INVALID", str(e))
+            ids = [Path(k).stem for k in names if k.endswith(".gpsv")]
+        try:
+            layout.check_styles(names, ids)
+        except ValueError as e:
+            self.issue("GPSV_STYLE_INVALID", str(e))
+        parts = None
+        try:
+            if layout.PART in names:
+                parts = layout.read_parts(z.read(layout.PART))
+                self.results["part_configuration"] = parts._asdict()
+                groups = layout.check_parts(parts, ids, ntracks)
+            elif ids:
+                groups = layout.view_tracks(len(ids), ntracks)
+            else:
+                return  # Legacy GPIF, no view information.
+        except ValueError as e:
+            self.issue("PART_CONFIG_INVALID", str(e))
+            return
+        try:
+            shown = layout.visibility(z.read(layout.LAYOUT) if layout.LAYOUT in names else None, groups)
+        except ValueError as e:
+            self.issue("LAYOUT_CONFIG_INVALID", str(e))
+            shown = layout.visibility(None, groups)
+        except NotImplementedError as e:
+            self.issue("LAYOUT_CONFIG_UNKNOWN", str(e), "WARN")
+            shown = layout.visibility(None, groups)
+        for i, group in enumerate(groups):
+            visible = [t for t, show in zip(group, shown[i]) if show]
+            name = f"{ids[i]}.gpsv" if ids else f"PartConfiguration[{i}]"
+            expected = None
+            if parts:
+                masks = parts.masks[i]
+                rows = layout.visible_rows(group, masks, self.staff_counts)
+                self.check_tab(name, rows)
+                if any(m & ~15 for m in masks) or parts.settings[i] not in (0, 1, 255):
+                    self.issue("PART_CONFIG_UNKNOWN", f"{name} masks={masks} setting={parts.settings[i]}", "WARN")
                 else:
-                    self.issue(code, loc)
-        for ti, si in {key[:2] for key in self.labels} - checked:
-            self.issue("GPSV_UNCHECKED", f"T{ti+1} S{si+1} no populated score view", "WARN")
-        self.results["gpsv_labels"] = found
+                    expected = [row for row in rows if row[0] in visible]
+            if ids:
+                try:
+                    view = wire(z.read("Content/ScoreViews/" + name))
+                    self.check_view(name, view, expected, visible)
+                except (TypeError, ValueError, IndexError, KeyError) as e:
+                    self.issue("GPSV_UNKNOWN", f"{name} {e}", "WARN")
 
     def tempo(self, autos):
         changes = defaultdict(list)
@@ -552,6 +741,7 @@ class Audit:
                 if self.g.tag != "GPIF" or not self.bars:
                     raise ValueError("Expected GPIF with MasterBars")
                 self.results["version"] = text(self.g, "GPVersion", "?")
+                self.results["revision"] = text(self.g, "GPRevision", "?")
                 self.index()
                 self.measures()
                 self.views(z)
@@ -570,7 +760,7 @@ def report(r):
     print(f"[{r['status']}] {r['file']}")
     if "bars" in r:
         print(f"  bars={r['bars']} voices={r['voices_checked']} chords={r['chord_refs']} "
-              f"by_voice={r['labels_by_voice']} views={r['gpsv_labels']}")
+              f"by_voice={r['labels_by_voice']} views={r.get('gpsv_labels', {})}")
     if r.get("comping_attacks"):
         print(f"  track[{r['comping_track']}] voice {r['comping_voice']} attacks={r['comping_attacks']}")
     if "estimated_seconds" in r:
@@ -584,7 +774,7 @@ def report(r):
         print(f"  {group['level']} {code} ×{group['count']}  " + " | ".join(group["examples"]))
 
 
-def main():
+def parser():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("files", type=Path, nargs="+")
     ap.add_argument("--json", action="store_true", help="emit a JSON array")
@@ -599,6 +789,11 @@ def main():
     ap.add_argument("--audio-seconds", type=float, help="compare audible span against estimated seconds")
     ap.add_argument("--min-bpm", type=float, default=30)
     ap.add_argument("--max-bpm", type=float, default=300)
+    return ap
+
+
+def main():
+    ap = parser()
     args = ap.parse_args()
     if min(args.comping_track, args.expect_chords or 0, args.expect_bars or 0, args.expect_attacks or 0) < 0:
         ap.error("negative track/count")

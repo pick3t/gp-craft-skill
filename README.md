@@ -20,12 +20,11 @@
 把仓库克隆到本地。使用支持 Agent Skills 的客户端时，将整个目录放入其技能发现目录，保留 [SKILL.md](SKILL.md) 与相邻文件的相对位置。**谱件、录音、产物另放在仓库外的工作目录。**
 
 ```sh
-git clone https://github.com/pick3t/gp-craft-skill.git
 cd gp-craft-skill
-python3 -m unittest discover -s tests -v
+python3 -m unittest -v
 ```
 
-结构检查与视图重建只需 Python 3.9+ 标准库。按需安装 Poppler（拆页）、FFmpeg（对轨与试听）、GIO（回收站）。排谱另需 Node.js 18+、npm 和中文字体，系统包见[依赖清单](references/workflows.md#依赖)。
+结构检查与视图重建只需 Python 3.9+ 标准库。音频集成测试需要 ffprobe 和 ffmpeg，缺少时跳过并报告。按需安装 Poppler（拆页）、FFmpeg（对轨与试听）、GIO（回收站）。排谱另需 Node.js 18+、npm 和中文字体，系统包见[依赖清单](references/workflows.md#依赖)。
 
 ```sh
 npm run setup   # 首次联网安装 alphaTab、Playwright 和 Chromium
@@ -50,7 +49,7 @@ python3 scripts/gp8_validate.py --strict --linear --json ../song/delivery.gp
 # 从现有 GP 重建总谱、分谱视图，写到新文件
 python3 scripts/gpsv_views.py ../song/input.gp -o ../song/views.gp
 
-# 检查左右声道峰值、削波与逐小节活动，需 FFmpeg
+# 检查原始双声道、相关性、信号覆盖率、削波与逐小节活动，需 FFmpeg
 python3 scripts/audition_check.py ../song/audition.flac --sync-csv ../song/sync.csv
 
 # 只登记本次创建的过程文件，清单放在曲目目录外，再预演
@@ -58,11 +57,13 @@ python3 scripts/finalize.py ../song/delivery.gp --manifest ../song-check.json --
 python3 scripts/finalize.py ../song/delivery.gp --manifest ../song-check.json --dry-run
 ```
 
+多乐器谱可参考[视图和试听检查](references/workflows.md#多乐器视图和试听检查)。脚本检查鼓组的轨内发音索引、MIDI 通道、贝斯八度、键盘和弦乐谱表的显示方式。
+
 有预览、伴奏或差异记录时，登记与预演应传入相同的保护选项。仅在 GP8 实机确认后才考虑执行清理，详见[交付和回收站](references/workflows.md#交付和回收站)。
 
 ## 11 首实战，11 次迭代
 
-在一套 **86 页**的扫描曲集上，从 [f245f47](https://github.com/pick3t/gp-craft-skill/commit/f245f47) 到 [1d9c9c7](https://github.com/pick3t/gp-craft-skill/commit/1d9c9c7) 连续 11 次提交，逐步补全了分谱视图、摇把回位、跨行连音、反复框相位、摇摆节奏留出验证等规则。具体判断方法收在[排错记录](references/gp8-pitfalls.md)。
+在一套 **86 页**的扫描曲集上，从 `f245f47` 到 `1d9c9c7` 连续 11 次提交，逐步补全了分谱视图、摇把回位、跨行连音、反复框相位、摇摆节奏留出验证等规则。具体判断方法收在[排错记录](references/gp8-pitfalls.md)。
 
 | 复核项 | 本次结果 | 统计口径 |
 | --- | ---: | --- |

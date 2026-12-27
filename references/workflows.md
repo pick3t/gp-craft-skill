@@ -46,7 +46,21 @@
 1. 固定本地 alphaTab 版本、谱表组合、页面宽高和字体。在 GPIF 与读回模型间建表，按源小节、遍次、轨、谱表、声部、拍位对齐不同版本。先统一移调、弱起和反复路径。标注另存结构化数据，保留作者、原文、置信度和分歧，禁止按截图像素猜同一音。
 2. 优先遵循原系统布局，按内容密度调整每行小节和上下留白。**按全曲一次性渲染（`startBar=1`）再按 `firstMasterBarIndex` 截取各谱行**，避免 alphaTab 单独渲染跨行延音开头小节时抛出空引用（见[坑 6](gp8-pitfalls.md#坑-6--alphatab-通过桌面端仍异常)）；局部出现第二/三轨时可启用 `hideEmptyStaves` 与 `hideEmptyStavesInFirstSystem` 保持页面紧凑；**但弱起小节或引子休止叠加隐藏首系统空谱表时，须逐系统断言渲染小节号与线性映射一致，并单独检查首行速度标记、摇摆律动说明、弱起拍数与引子提示未丢失；统计连音组括号时按连音组首事件所属小节归属，避免跨小节倚音重复统计前一小节连音组，**并排除首行摇摆图例中的三连音示意数字 `3`**。完整收集渲染回调，校验小节范围无重无漏。用 SVG 文本和实际字体边界检查和弦、段落、8va、**相邻推弦标注（`½`、`full`、`1½`、`2½` 等）**、连线与 TAB 品号相撞——相邻推弦文字拥挤时水平微调防重叠并去重同坐标重复文本，**同时追加 SVG 路径/回落箭头端点与括号 TAB 品号字框的相交检测**，密集处缩短单行，避免整页缩成小字。对照图按同一小节范围排列，分歧用编号和图例，颜色以外另有形状或文字区分。
 3. PDF 按系统分页，等待字体加载完再打印，防止页底截断、空白页与标题重叠。离线 HTML 优先内嵌 SVG、可合法分发的字体及本地交互代码，提供跳小节、切换标注层、显示差异和缩放。若需播放再本地打包获准的库与声音资源。对外来标题和注释做文本转义。断网从文件直接打开测试，勿依赖 CDN 或隐藏网络请求。
-4. 抽查首、中、末页和密集小节。逐行核对标名和实际拍点，检查打印页码、移动端缩放及图层开关。交付时区分渲染校样与桌面实测。素材及输出不纳入技能仓库，第三方模块和浏览器放公共缓存，离线校样按过程文件管理。
+4. 抽查首、中、末页和密集小节。逐行核对标名和实际拍点，检查打印页码、移动端缩放及图层开关。交付时区分渲染校样与桌面实测。素材及输出不纳入技能仓库，第三方模块和浏览器放在依赖目录或可选缓存，离线校样按过程文件管理。
+
+## 多乐器视图和试听检查
+
+从已有包重建时先读[坑 7、8](gp8-pitfalls.md#坑-7--错误乐器类型导致打开崩溃错误-tab-显示产生异常品号)，在新文件上复核。
+
+```sh
+python3 scripts/gpsv_views.py input.gp -o rebuilt.gp
+python3 scripts/gp8_validate.py --strict --json rebuilt.gp
+python3 scripts/audition_check.py audition.flac --json
+```
+
+- `build_views_from_gpif(xml)` 按轨序和物理谱表生成显示行。新建时可用调弦和弦品的弦乐轨默认双行，无弦品的电钢琴及鼓默认标准记谱。视图 ID 按 GPIF 声明顺序关联，兼容从 0 或 1 开始。旧包可无 GPSV，原生仅标题视图不做拍位比对。
+- 重建优先保留合法显示选择、可见轨、所选视图、布局、样式与资源。显式 `--masks 3,1/2/1` 表示总谱双行吉他加单行键盘，两个分谱分别为纯 TAB 和五线谱。Python 调用传 `view_masks=[[3,1],[2],[1]]`。有明确证据时可用 `--max-bpm` 调整候选体检上限。只输出通过检查的新副本。重建会重新排系统并替换 GPSV，原文件中的手调位置需另行核对。特殊记谱可读时按掩码检查，遇到不支持重建的模式停止，保留源包。
+- 试听检查以 ffprobe 的首条音频流为准，仅接受原始双声道。ffmpeg 解码同一流。默认每 100 ms 以 RMS ≥ −55 dBFS 判定活动，按实际帧数加权，两侧覆盖率各须达到 5%。全曲 Pearson 相关系数绝对值 ≥ 0.999、常量声道或削波会失败，能发现复制、缩放和反相同源。按素材调整 `--min-rms-db`、`--min-coverage` 与 `--max-correlation`，例如短暂独奏可按实际休止比例降低两侧共用的覆盖率下限。全曲相关性无法确认声道方向，另听左右声道并核查静音小节。
 
 ## 依赖
 
@@ -59,22 +73,24 @@ Python 3.9+ 标准库可直接读写 GPIF 和 ZIP、核验谱面、登记清单�
 | 3 伴奏 | Python 编配、验音和体检，alphaTab 读回，打印分谱同 Mode 4 |
 | 4 排谱 | Node.js 18+、npm、package.json 内锁定的 @coderline/alphatab 与 playwright-core、Chromium 及本地中文字体 |
 
-Debian / Ubuntu 可用 `sudo apt-get install poppler-utils ffmpeg libglib2.0-bin fonts-noto-cjk` 配备系统工具。技能根执行 `npm run setup` 安装 Node 包和 Chromium，已有依赖时直接 `npm run check`。需要共享缓存时可在已装 Node 的环境执行以下命令。
+### 可选的本机配置示例
+
+以下配置只作参考。标准安装不依赖共享缓存、指定操作系统、GPU、模型环境或其他技能。Debian / Ubuntu 可用 `sudo apt-get install poppler-utils ffmpeg libglib2.0-bin fonts-noto-cjk` 配备系统工具。技能根执行 `npm run setup` 安装 Node 包和 Chromium，已有依赖时直接 `npm run check`。需要共享缓存时可在已装 Node 的环境执行以下命令。
 
 ```sh
-cache="$HOME/.cache/guitar-skills"
-npm install --prefix "$cache" --save-exact @coderline/alphatab@1.9.0 playwright-core@1.57.0
-"$cache/node_modules/.bin/playwright-core" install chromium
+export GP_CRAFT_RENDER_CACHE="$HOME/.cache/gp-craft-render"
+npm install --prefix "$GP_CRAFT_RENDER_CACHE" --save-exact @coderline/alphatab@1.9.0 playwright-core@1.57.0
+"$GP_CRAFT_RENDER_CACHE/node_modules/.bin/playwright-core" install chromium
 npm run check
 ```
 
-排谱脚本从本技能的 `scripts/render_deps.cjs` 绝对路径 require 出 `{alphaTab, chromium, executablePath}`。先查共享缓存，再查技能本地安装。优先用 CHROMIUM 指定浏览器，其次检查 Playwright 和系统路径。公共缓存、依赖目录和用户素材不入库、不进入单曲清理清单。缺少运行环境时说明缺哪一步，不拿旧 PDF 充当新成品。
+排谱脚本从本技能的 `scripts/render_deps.cjs` 绝对路径 require 出 `{alphaTab, chromium, executablePath}`。优先使用技能目录安装的包。仅在显式设置 GP_CRAFT_RENDER_CACHE 时将指定目录作为额外查找位置。优先用 CHROMIUM 指定浏览器，其次检查 Playwright 和系统路径。公共缓存、依赖目录和用户素材不入库、不进入单曲清理清单。缺少运行环境时说明缺哪一步，不拿旧 PDF 充当新成品。
 
 ## 交付和回收站
 
 1. 一个曲目一个交付目录。Mode 1/2 导出唯一终版 `<Song>.gp`，Mode 3 有实音伴奏时加 `comping.pdf`，Mode 4 生成 `preview.pdf`，**存在原谱冲突或存疑时加 `discrepancies.md`**（清理时用 `--discrepancies` 保护）。合并模式时使用同一终版的渲染结果。验证伴奏分谱、全谱页数及末小节。比较册、扫描裁片、试听、脚本、DSL、JSON、过程笔记均在工作区暂存；整本曲集共享的 `_album_shared/` 留在曲集层级，绝不纳入单曲清单。
 2. 联动 5Zone 只传 GP。主谱表 Voice 1 原生标名，Voice 2 或独立轨写出真实弦品、时值与 Tie。核对调弦、调号及段落位置，标名和起音独立计数。若没有调号变更但确有转调，向下游交代分段起点。5Zone 成品另用 `--atlas 前缀` 保护。
-3. 从任务开始记录自己创建的相对路径，核定来源后只登记这些路径。不要靠清单生成时扫描整个项目反推归属。用户输入、手改底稿、未知文件、共享缓存和其他任务产物均不登记。目录和每个后代须分别列明，未登记的父目录不随文件移走。清单使用任务目录外的独立新路径，记录根目录、成品和过程文件 SHA-256，禁止用不可信清单。
+3. 从任务开始记录自己创建的相对路径，核定来源后只登记这些路径。不要靠清单生成时扫描整个项目反推归属。用户输入、手改底稿、未知文件、共享缓存和其他任务产物均不登记。目录和每个后代须分别列明，未登记的父目录不随文件移走。刷新旧回执时先核对原登记项，新增的备份、实机证据等未登记文件连同包含它们的目录本身留在清单外。用新清单执行登记和预演，复核差异后再替换旧回执。脚本拒绝路径中含 `_album_shared` 的登记项。清单使用任务目录外的独立新路径，记录根目录、成品和过程文件 SHA-256，禁止用不可信清单。
 4. 以下例子从技能根运行。根据实际模式去掉不存在的选项。可附加 `--linear`、`--independent`、`--expect-bars N`、`--expect-chords N`、`--expect-attacks N`、`--min-bpm A`、`--max-bpm B`、`--audio-seconds S`、`--discrepancies`。合法高速或附点高 QPM 曲目（如 `12/8 ♩.=260` 即 390 QPM）通过 `--max-bpm` 透传至体检器。校验包括 GP 严格体检、PDF 首尾与 HTML/Markdown 完整性、全部清单哈希，视觉和 GP8 实机检查仍须完成。
 
 ```sh
@@ -96,7 +112,14 @@ python3 scripts/finalize.py "$@" --apply --gp8-confirmed
 | INVALID_ID、BROKEN_REF、DURATION | 按对象类别检查定义及引用，逐轨逐声部用有理数验拍。-1 空槽不计，单独全休止按拍号，标明的弱起按实长，自由拍不强制满拍 |
 | `--independent` | 在展开构建后检查共享引用，编辑器再存可能合并相同对象 |
 | `--expect-bars N`、`--expect-attacks N` | 核书写小节数及伴奏起音。默认 `--comping-track 0 --comping-voice 2`，独立第二轨用 `--comping-track 1 --comping-voice 1`。在首个谱表按有实际品号的新起音 Beat 计，排除装饰音、闷音、斜杠和纯延音 |
-| `--expect-chords N` | 比的是书写位置出现次数。CHORD_VOICE、CHORD_CDATA、DIAGRAM_REF、GPSV_MISSING 分别核声部、词法、图表和坐标。GPSV_UNCHECKED 或 UNKNOWN 表示无可核视图或未知编码，INCONSISTENT 表示多个视图不一致 |
+| `--expect-chords N` | 比的是书写位置出现次数。CHORD_VOICE、CHORD_CDATA、DIAGRAM_REF、GPSV_MISSING 分别核声部、词法、图表和坐标。每个已填充视图单独检查缺失或多余名称。GPSV_UNKNOWN 表示未知编码 |
+| GP8_UNSAFE_INSTRUMENT_TYPE、SOUND_REF | 拦截 GP8 的 `piano` 和无法解析到本轨 Sounds 的 Path、Name、Role 组合。允许空 Name 和纯 MIDI。未知类型、无法确认的 RSE patch 或原生发音配置给 WARN |
+| PART_CONFIG_INVALID、GPSV_ID_INVALID、LAYOUT_CONFIG_INVALID | 核对大端视图数、设置、轨数、掩码、末尾选择、GPIF 声明与文件 ID、分谱样式和布局长度。布局头不用于推算视图数 |
+| GPSV_SEAT_INVALID、GPSV_NOTATION_MISMATCH、GPSV_SYSTEM_RANGE | 逐一核对三元地址、行序、系统首末可见行与小节范围，递进到小节、拍位和 type 10 和弦字形。系统全局行独立处理 |
+| TAB_WITHOUT_TUNING、TAB_NOTE_UNMAPPED | 仅对请求 TAB 且有音符的谱表，核实调弦、零基弦号和品位。检查每个声部和装饰音，诊断含视图、轨、谱表、小节和槽 |
+| DRUM_CHANNEL、DRUM_ARTICULATION_INVALID、DRUM_ARTICULATION_MISMATCH | GM 鼓通道、轨内发音索引范围和音高映射。索引落在表内时还需有 MIDI 信息才能识别映射冲突 |
+| MIDI_DRUM_CHANNEL_RESERVED、MIDI_CHANNEL_CONFLICT、BASS_OCTAVE | 保留通道 9，检查同端口跨轨主副通道冲突及贝斯 MIDI 比弦品实音低八度的情形 |
+| BEND_CURVE_INVALID、BEND_RESET_RISK | 检查推弦和摇把曲线数值、偏移次序和范围，跨延音或摇把链断开以及末端残留风险给 WARN |
 | `--linear` | 要求有同步点且每小节首拍恰好一处。普通导入允许稀疏点，同一小节递增的不同 Position 给警告。重复遍次、回跳、帧回退、异常速度按线性目标报错 |
 | `--min-bpm 30 --max-bpm 300` | 对同步速度及可推算的帧间速度设阈值。OriginalTempo 与谱面差异另报。特殊速度按证据调整 |
 | `--audio-seconds S` | 传有效演奏时长，检出接近半速或倍速的比例。估时按四分音符与分段速度，普通反复及数字结尾作简易展开。复杂跳转退回 written 书写时长，不含尾音、渐变速曲线与延长处理。projected_end_s 从最后同步点外推，不能当作音频文件长度 |

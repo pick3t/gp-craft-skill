@@ -15,6 +15,8 @@ def checked_path(root, name):
     if not isinstance(name, str) or not name or '\x00' in name:
         raise ValueError("invalid manifest path")
     rel = Path(name)
+    if "_album_shared" in root.parts or "_album_shared" in rel.parts:
+        raise ValueError("shared album assets cannot enter a song manifest")
     if rel.is_absolute() or '..' in rel.parts or not rel.parts or str(rel) != name:
         raise ValueError(f"unsafe relative path {name!r}")
     p = root

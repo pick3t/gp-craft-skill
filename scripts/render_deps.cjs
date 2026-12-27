@@ -1,15 +1,15 @@
 // Resolve only the rendering dependencies. No install or network access here.
 const path = require('node:path'), fs = require('node:fs'), os = require('node:os');
-const home = os.homedir(), cache = path.join(home,'.cache','guitar-skills');
+const home = os.homedir(), cache = process.env.GP_CRAFT_RENDER_CACHE;
 function load(name) {
-  return require(require.resolve(name, {paths:[cache, path.resolve(__dirname,'..')]}));
+  return require(require.resolve(name, {paths:[path.resolve(__dirname,'..'), cache].filter(Boolean)}));
 }
 const alphaTab = load('@coderline/alphatab');
 const {chromium} = load('playwright-core');
 function findBrowser() {
   const bins = [process.env.CHROMIUM, chromium.executablePath()];
   for (const root of [process.env.PLAYWRIGHT_BROWSERS_PATH, path.join(home,'.cache','ms-playwright'),
-                      path.join(cache,'ms-playwright'),cache]) {
+                      cache && path.join(cache,'ms-playwright'),cache]) {
     if(!root || !fs.existsSync(root))continue;
     for(const dir of fs.readdirSync(root).filter(s=>s.startsWith('chromium')).sort().reverse())
       for(const rel of ['chrome-headless-shell-linux64/chrome-headless-shell','chrome-linux64/chrome',
