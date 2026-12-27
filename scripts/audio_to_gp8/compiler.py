@@ -250,6 +250,16 @@ def note_xml(parent, n, p, a, b, src, previous, following, sharps):
         note_pitch(ps, p, int(tab), sharps)
     if src == "lead":
         bend_props(ps, n, a, b)
+        if n.get("dead") and a == n["a"]:
+            prop(ps, "Muted")
+        # A 12th-fret natural harmonic has exactly the written sounding pitch.
+        if (
+            n.get("thin_tone")
+            and n["fret"] == 12
+            and not any(k in n for k in ("bend", "whammy", "link", "tremolo"))
+        ):
+            prop(ps, "HarmonicType", "HType", "Natural")
+            prop(ps, "HarmonicFret", "HFret", 12)
         if a == n["a"] and previous and previous.get("link") == "hopo":
             prop(ps, "HopoDestination")
         if b == n["b"]:
@@ -416,12 +426,34 @@ def sync(master, meta, TRACKS):
         )
 
 
+def percussion(l, h, a, b, bar, kit, meter):
+    """Split on the kit's original clock even when the guitar uses tuplets."""
+    if kit == 3:
+        for u, w, unit, ratio in split_segments(l, h, [kit] * ((b + kit - 1) // kit), kit):
+            yield u, w, (unit, ratio)
+    else:
+        pickup = int(meter.split("/")[0]) * kit - (b - a) if bar == 0 else 0
+        for u, w in chunks(l, h, a, pickup, kit):
+            yield u, w, (w - u) * 4 / kit
+
+
 def assemble(meta, data, boards, chords, backing):
     starts = meta["bar"]
     q = meta["cells_per_quarter"]
 
     def segments(src, l, h, a, b, i):
-        if "divisions" in meta:
+        if src == "drums" and "kit_resolution" in meta:
+            kit = meta["kit_resolution"]
+            if kit not in (3, 4, 8) or q % kit:
+                raise ValueError("invalid kit clock")
+            scale = q // kit
+            if any(t % scale for t in (l, h, a, b)):
+                raise ValueError("drum event off its native grid")
+            for u, w, written in percussion(
+                l // scale, h // scale, a // scale, b // scale, i, kit, meta["meter"]
+            ):
+                yield u * scale, w * scale, written
+        elif "divisions" in meta:
             for u, w, unit, ratio in split_segments(l, h, meta["divisions"][src], q):
                 yield u, w, (unit, ratio)
         else:
@@ -535,6 +567,8 @@ def assemble(meta, data, boards, chords, backing):
                         add(beat, "Chord", lookup[symbols[u]])
                     if found:
                         j, n = found[0]
+                        if n.get("tremolo"):
+                            add(beat, "Tremolo", n["tremolo"])
                         if n.get("whammy"):
                             wheel(beat, n, u, w)
                         # Percussion attacks never re-trigger on notational continuation.

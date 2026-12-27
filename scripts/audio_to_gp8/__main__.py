@@ -40,6 +40,22 @@ def launch(args, verify_only=False):
             "--checkpoints",
             str(args.checkpoints.resolve()),
         ]
+        preferred = os.environ.get("GP_GUITAR_PLUGIN")
+        config = args.guitar_plugin or (
+            Path(preferred) if preferred and not args.no_separate else None
+        )
+        if config:
+            config = config.expanduser().absolute()
+            if (
+                args.sandbox
+                and config.exists()
+                and not config.resolve().is_relative_to(args.sandbox.resolve())
+            ):
+                raise ValueError("put the guitar plugin in the read-only sandbox runtime")
+            cmd += [
+                "--guitar-plugin" if args.guitar_plugin else "--prefer-guitar-plugin",
+                str(config),
+            ]
     if args.no_separate:
         cmd.append("--no-separate")
     if args.sandbox:
@@ -80,7 +96,13 @@ def main():
             p.add_argument("--basic-python", type=Path, required=True)
             p.add_argument("--checkpoints", type=Path, required=True)
             p.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
-            p.add_argument("--no-separate", action="store_true")
+            source = p.add_mutually_exclusive_group()
+            source.add_argument("--no-separate", action="store_true")
+            source.add_argument(
+                "--guitar-plugin",
+                type=Path,
+                help="require a trusted local six-stem adapter manifest",
+            )
             p.add_argument(
                 "--sandbox",
                 type=Path,

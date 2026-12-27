@@ -4,10 +4,12 @@ import hashlib
 import json
 from bisect import bisect_right
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from ..audition_check import inspect_audition
-from ..gp8_validate import Audit, parser
+from ..gp8_validate import Audit, duration, parser
 from .common import RATE, SEEDS, digest, read_json, verify_job, write_json
 from .media import command
 
@@ -56,6 +58,8 @@ def uncertain_regions(grid, diagnostics, expression, refinement, adaptation, rol
         checks.append("weak_or_absent_guitar")
     if adaptation["density"]["rapid"]:
         checks.append("rapid_legato_and_swing")
+    if adaptation.get("subdivision", {}).get("ternary_beats"):
+        checks.append("triplet_bends_and_legato")
     if grid["pulse_choice"]["decision"] in ("ambiguous", "insufficient"):
         checks.append("half_double_tempo")
     return dict(
@@ -69,8 +73,60 @@ def uncertain_regions(grid, diagnostics, expression, refinement, adaptation, rol
     )
 
 
+def written_beats(path):
+    """Build a GPIF-side event table independent of the compiler's in-memory plan."""
+    with ZipFile(path) as archive:
+        g = ET.fromstring(archive.read("Content/score.gpif"))
+    tables = {
+        k: {o.get("id"): o for o in g.findall(k + "s/" + k)}
+        for k in ("Bar", "Voice", "Beat", "Note", "Rhythm")
+    }
+
+    def note(nid):
+        item = tables["Note"][nid]
+        props = {
+            el.get("name"): el[0].text for el in item.findall("Properties/Property") if len(el)
+        }
+        tie = item.find("Tie")
+        return [
+            int(props["Midi"]),
+            int(props["String"]) + 1 if "String" in props else None,
+            int(props["Fret"]) if "Fret" in props else None,
+            tie is not None and tie.get("destination") == "true",
+            tie is not None and tie.get("origin") == "true",
+        ]
+
+    rows = [[] for _ in g.findall("Tracks/Track")]
+    for bar in g.findall("MasterBars/MasterBar"):
+        ids = bar.findtext("Bars").split()
+        if len(ids) != len(rows):
+            raise ValueError("expected one staff per draft track")
+        for part, key in zip(rows, ids):
+            result = []
+            for vid in tables["Bar"][key].findtext("Voices").split():
+                if vid == "-1":
+                    continue
+                for bid in tables["Voice"][vid].findtext("Beats").split():
+                    beat = tables["Beat"][bid]
+                    ticks = duration(tables["Rhythm"][beat.find("Rhythm").get("ref")]) * 960
+                    if ticks.denominator != 1:
+                        raise ValueError("inexact duration in draft")
+                    result.append(
+                        [int(ticks), [note(i) for i in beat.findtext("Notes", "").split()]]
+                    )
+            part.append(result)
+    return rows
+
+
 def readback(path):
-    return json.loads(command(["node", str(Path(__file__).with_name("readback.cjs")), str(path)]))
+    with TemporaryDirectory() as tmp:
+        expected = Path(tmp) / "written.json"
+        write_json(expected, written_beats(path))
+        return json.loads(
+            command(
+                ["node", str(Path(__file__).with_name("readback.cjs")), str(path), str(expected)]
+            )
+        )
 
 
 def finish(job, codecs, code):
@@ -154,7 +210,12 @@ def finish(job, codecs, code):
             sha256=digest(gp),
             code=code,
             seeds=SEEDS,
-            models=dict(core=read("core"), basicpitch=read("basicpitch"), density=read("density")),
+            models=dict(
+                guitar=read("guitar_source"),
+                core=read("core"),
+                basicpitch=read("basicpitch"),
+                density=read("density"),
+            ),
             activity=roles,
             tracks=expected,
             timings=read("elapsed"),

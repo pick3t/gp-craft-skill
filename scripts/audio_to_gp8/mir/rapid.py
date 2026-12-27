@@ -1,14 +1,8 @@
 """Dense monophonic passages with a shared quarter clock. No source-specific time regions."""
 
-import json
-from pathlib import Path
-
 import numpy as np
 import scipy.ndimage as nd
 import scipy.signal as ss
-import soundfile as sf
-
-from .subdivisions import fit_attacks, islands, pulses, ternary
 
 
 def ridge(audio, rate, e):
@@ -324,85 +318,3 @@ def onset_times(notes, flux, e):
             frame = 0.5 * frame + 0.5 * peak
         times.append(frame * 0.01)
     return times
-
-
-def refine(meta, e, source):
-    data = np.load("f0_guitar.npz")
-    info = islands(data["pitch"], data["prob"])
-    if "divisions" in meta or not info["rapid"] or meta["pickup_q"] or not source:
-        return info
-    grid = np.array(meta["grid"])
-    q = meta["cells_per_quarter"]
-    beats = grid[::q]
-    drums, rate = sf.read("stems/drums.wav", dtype="float32")
-    hits = pulses(drums.mean(1), rate)
-    info["thirds"] = ternary(hits, beats)
-    if not info["thirds"]:
-        return info
-    guitar, rate = sf.read("stems/guitar.wav", dtype="float32")
-    audio = guitar.mean(1)
-    x, flux = ridge(audio, rate, e)
-    seq = segments(x, flux, e)
-    seq = [z for z in seq if beats[0] <= z["start"] * 0.01 < beats[-1] - 0.03]
-    dips = glides(seq, audio, rate, flux)
-    notes = ornaments(seq, x, flux, e, dips)
-    # Stable pitch often arrives after the pick. Snap to a preceding energy rise
-    # only within the short analysis window. Keep the original attack order.
-    attacks = onset_times(notes, flux, e)
-    fit = fit_attacks(attacks, beats, True)
-    if fit is None:
-        info["abstain"] = "no monotone subdivision path"
-        return info
-    ticks, divs = fit
-    symbols = json.loads(Path("chords.json").read_text())
-    if any((int(k) * (24 // q)) % (24 // divs[int(k) // q]) for k in symbols):
-        info["abstain"] = "chord conflicts with proposed subdivision"
-        return info
-    new = np.interp(np.arange((len(beats) - 1) * 24 + 1) / 24, np.arange(len(beats)), beats)
-    if len(ticks) < len(source) * 0.65 or len(ticks) > len(source) * 1.6:
-        info["abstain"] = "unsupported event density"
-        return info
-    for i, (a, b, n) in enumerate(zip(ticks, ticks[1:] + [len(new) - 1], notes)):
-        # Preserve meaningful rests by snapping the release to an existing subdivision.
-        stop = n["stop"] * 0.01
-        if stop < new[b] - 0.10 and not n.get("link") and stop > new[a]:
-            tick = int(np.interp(stop, new, np.arange(len(new))))
-            step = 24 // divs[tick // 24]
-            b = min(b, max(a + 24 // divs[a // 24], round(tick / step) * step))
-        n.update(a=a, b=b)
-
-    def read(k):
-        return json.loads(Path(k + ".json").read_text())
-
-    def write(k, d):
-        Path(k + ".json").write_text(json.dumps(d, allow_nan=False))
-
-    scale = 24 // q
-    divisions = {"lead": divs}
-    # Leave unrelated tracks on their exact binary lattice.
-    from .subdivisions import kit_thirds
-
-    kit, divisions["drums"] = kit_thirds(read("drums.events"), hits, beats, q)
-    write("drums.events", kit)
-    info["kit_ternary_beats"] = divisions["drums"].count(3)
-    for part in ("initial", "rhythm", "bass", "keys"):
-        rows = read(part + ".events")
-        for n in rows:
-            n.update(a=n["a"] * scale, b=n["b"] * scale)
-        write(part + ".events", rows)
-        divisions[part] = [q] * len(divs)
-    write("chords", {int(k) * scale: v for k, v in symbols.items()})
-    write("lead.events", notes)
-    meta.update(
-        cells_per_quarter=24,
-        divisions=divisions,
-        bar=[k * scale for k in meta["bar"]],
-        grid=new.tolist(),
-    )
-    write("grid", meta)
-    info.update(
-        accepted=len(notes),
-        wheel_count=sum("whammy" in n for n in notes),
-        ternary_beats=sum(d in [3, 6] for d in divs),
-    )
-    return info

@@ -56,6 +56,8 @@ class RealModels(unittest.TestCase):
                 "run",
                 str(source),
                 str(job),
+                "--core-python",
+                os.environ.get("GP_CRAFT_TEST_CORE", sys.executable),
                 "--basic-python",
                 os.environ["GP_CRAFT_TEST_BASIC"],
                 "--checkpoints",
@@ -65,9 +67,13 @@ class RealModels(unittest.TestCase):
             ]
             if os.environ.get("GP_CRAFT_TEST_SANDBOX"):
                 args.extend(["--sandbox", os.environ["GP_CRAFT_TEST_SANDBOX"]])
-            subprocess.run(args, check=True, cwd=Path(__file__).resolve().parent.parent)
+            env = dict(os.environ)
+            env.pop("GP_GUITAR_PLUGIN", None)
+            subprocess.run(args, check=True, cwd=Path(__file__).resolve().parent.parent, env=env)
             out = job / "out"
             result = read_json(out / "pipeline_manifest.json")
+            self.assertEqual(result["models"]["guitar"]["backend"], "htdemucs_6s")
+            self.assertIn("subdivision", result["analysis"]["adaptation"])
             validation = result["validation"]
             self.assertEqual(validation["structure"]["status"], "PASS")
             self.assertEqual(validation["alphaTab"]["bars"], 12)

@@ -17,7 +17,7 @@ def initialize():
 
 
 def events(src):
-    return read_json(src + ".events.json")
+    return read_json(src + (".context.json" if src in ("drums", "bass") else ".events.json"))
 
 
 def active(src):

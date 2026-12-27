@@ -12,6 +12,7 @@ import soundfile as sf
 import torch
 
 from ..common import SEEDS, check_model, record, write_json
+from ..guitar_plugin import separate_guitar
 from .models import BEAT, DEMUCS, HASHES
 
 PCM = "../input/input.wav"
@@ -68,6 +69,7 @@ def stems(checkpoints, separate):
     folder = Path("stems")
     folder.mkdir()
     if not separate:
+        write_json("guitar_source.json", dict(backend="solo"))
         # A solo recording has no independent evidence for other instruments.
         sf.write(folder / "guitar.wav", x, sr, subtype="FLOAT")
         for part in ("drums", "bass", "vocals", "piano", "other"):
@@ -76,6 +78,14 @@ def stems(checkpoints, separate):
     from demucs.apply import apply_model
     from demucs.pretrained import get_model
 
+    source = separate_guitar(
+        os.environ.get("GP_PLUGIN_FILE") or None,
+        os.environ.get("GP_PLUGIN_REQUIRED") == "1",
+        PCM,
+        folder / "guitar.wav",
+        device(),
+    )
+    write_json("guitar_source.json", source)
     x = torch.from_numpy(x.T.copy())
     ref = x.mean(0)
     model = get_model(DEMUCS.split("-")[0], repo=checkpoints).eval().to(device())
@@ -96,6 +106,8 @@ def stems(checkpoints, separate):
             + ref.mean()
         )
     for part, samples in zip(model.sources, y):
+        if part == "guitar" and source["backend"] == "external":
+            continue
         sf.write(folder / (part + ".wav"), samples.cpu().numpy().T, sr, subtype="FLOAT")
 
 

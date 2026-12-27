@@ -242,7 +242,7 @@ def main():
         lead, rhythm, edits = separate(
             read("lead.events"),
             read("rhythm.events"),
-            read("bass.events"),
+            read("bass.context"),
             grid,
             g,
             mask,

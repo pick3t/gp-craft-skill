@@ -8,16 +8,20 @@ import scipy.ndimage as ndi
 import scipy.signal as ss
 
 from ..common import read_json, write_json
+from .lattice import emissions
 
 
 def initialize():
-    global meta, grid, bars, ev, notes, D
+    global meta, grid, bars, ev, notes, D, obs, attack, anchored
     meta = read_json("grid.json")
     grid = np.array(meta["grid"])
     bars = meta["bar"]
     ev = dict(np.load("evidence.npz"))
     notes = np.arange(40, 89)
     D = aggregate()
+    obs = read_json("lattice.json")
+    anchored = np.zeros(len(grid) - 1, bool)
+    attack = anchored.copy()
 
 
 def frames(a, b, lo=0.019, hi=0.003):
@@ -55,34 +59,34 @@ def aggregate():
     return D
 
 
-def pitches(correct=True):
-    # A second pass penalizes octave and twelfth errors with direct support tests.
+def pitches():
+    global attack, anchored
+    # Use direct support tests and periodic anchors in a single path search.
     p = D["score"] + 0.09 * D["ga"] + 0.045 * D["gc"] + 0.045 * D["ms"] + 0.05 * D["fund"]
-    if correct:
-        upper = np.zeros_like(p)
-        for diff in [12, 19]:
-            high = D["fund"][:, diff:]
-            low = D["fund"][:, :-diff]
-            alt = np.maximum(D["ga"][:, diff:], 0.7 * D["ma"][:, diff:])
-            cand = (high > 0.80) & (D["gs"][:, diff:] > 0.54) & ((alt > 0.20) | (high > 0.87))
-            # require multiple frames with upper-register independent support
-            gain = (
-                np.clip((high - low - 0.29) * 1.1, 0, 0.48)
-                * cand
-                * np.clip((alt - D["ga"][:, :-diff] + 0.31) * 3, 0, 1)
-                * np.clip((D["gs"][:, diff:] - 0.56) * 2.9, 0, 1)
-            )
-            # An octave change needs support outside a single harmonic stack.
-            raw = D["ms"][:, diff:] - D["ms"][:, :-diff]
-            new = D["on"][:, diff:] - 0.7 * D["on"][:, :-diff]
-            gain *= np.where((raw > 0.08) & ((new > 0.08) | (alt > 0.5)), 1.0, 0.25)
-            gain *= np.clip((1.12 - D["conf"][:, None]) * 1.62, 0.27, 1.0)
-            gain = ndi.gaussian_filter1d(gain, 0.85, axis=0) * 0.85 + gain * 0.15
-            p[:, :-diff] -= gain * 0.42
-            upper[:, diff:] = np.maximum(upper[:, diff:], gain * 0.70)
-        p += upper + 0.045 * D["ga"] + 0.018 * D["fund"]
-        p += 0.020 * (D["ga"] > 0.65) * (D["fund"] > 0.66)
-        p += 0.045 * D["ga"] * (D["gs"] > 0.84) * (D["fund"] > 0.75) * (D["conf"][:, None] < 0.46)
+    upper = np.zeros_like(p)
+    for diff in [12, 19]:
+        high = D["fund"][:, diff:]
+        low = D["fund"][:, :-diff]
+        alt = np.maximum(D["ga"][:, diff:], 0.7 * D["ma"][:, diff:])
+        cand = (high > 0.80) & (D["gs"][:, diff:] > 0.54) & ((alt > 0.20) | (high > 0.87))
+        # require multiple frames with upper-register independent support
+        gain = (
+            np.clip((high - low - 0.29) * 1.1, 0, 0.48)
+            * cand
+            * np.clip((alt - D["ga"][:, :-diff] + 0.31) * 3, 0, 1)
+            * np.clip((D["gs"][:, diff:] - 0.56) * 2.9, 0, 1)
+        )
+        # An octave change needs support outside a single harmonic stack.
+        raw = D["ms"][:, diff:] - D["ms"][:, :-diff]
+        new = D["on"][:, diff:] - 0.7 * D["on"][:, :-diff]
+        gain *= np.where((raw > 0.08) & ((new > 0.08) | (alt > 0.5)), 1.0, 0.25)
+        gain *= np.clip((1.12 - D["conf"][:, None]) * 1.62, 0.27, 1.0)
+        gain = ndi.gaussian_filter1d(gain, 0.85, axis=0) * 0.85 + gain * 0.15
+        p[:, :-diff] -= gain * 0.42
+        upper[:, diff:] = np.maximum(upper[:, diff:], gain * 0.70)
+    p += upper + 0.045 * D["ga"] + 0.018 * D["fund"]
+    p += 0.020 * (D["ga"] > 0.65) * (D["fund"] > 0.66)
+    p += 0.045 * D["ga"] * (D["gs"] > 0.84) * (D["fund"] > 0.75) * (D["conf"][:, None] < 0.46)
     # Spectral and energy gates distinguish decay, weak but coherent notes and silence
     vol = 20 * np.log10(D["rms"] + 1e-9)
     ref = ndi.percentile_filter(vol, 90, size=39)
@@ -93,22 +97,11 @@ def pitches(correct=True):
         | ((snr < -15) & (D["conf"] < 0.41) & (D["ga"].max(1) < 0.43))
         | ((vol < -54) & (D["conf"] < 0.33))
     )
-    if correct:
-        # Reassign a melody leaking into the residual stem in sparse breaks.
-        occupied = np.zeros(len(p))
-        for event in read_json("bass.events.json"):
-            occupied[event["a"] : event["b"]] = 1
-        sparse = ndi.uniform_filter1d(occupied, 15) < 0.14
-        support = D["ha"] * 0.65 + D["hs"] * 0.28 + D["otherfund"] * 0.14 + D["ma"] * 0.30
-        use = (
-            sparse
-            & (D["hvol"] > 0.004)
-            & (D["ga"].max(1) > 0.19)
-            & (support.max(1) > 0.88)
-            & (vol < -35)
-        )
-        p[use] = p[use] * 0.61 + support[use] * 0.78
-        rest[use] = False
+    # A quiet guitar stem stays silent even when the residual is strong.
+    # A quiet, highly periodic guitar can pass the relative energy gate.
+    weak = (vol > -61) & (D["conf"] > 0.76) & (D["ga"].max(1) > 0.38) & (snr > -27)
+    rest[weak] = False
+    attack, anchored = emissions(p, rest, obs, D["conf"])
     prior = np.zeros(len(notes))
     trace = []
     delta = abs(notes[:, None] - notes)
@@ -116,11 +109,10 @@ def pitches(correct=True):
     for k, row in enumerate(p):
         cost = dist * np.clip(1.54 - D["attack"][k] * 2.1, 0.38, 1.36)
         cost += 0.062 * ((k % 2) == 1) * (delta > 0)
-        if correct:
-            cost += 0.104 * (delta > 10) + 0.16 * ((delta == 12) | (delta == 19)) * (
-                D["attack"][k] < 0.36
-            )
-        if k and rest[k - 1]:
+        cost += 0.104 * (delta > 10) + 0.16 * ((delta == 12) | (delta == 19)) * (
+            D["attack"][k] < 0.36
+        )
+        if attack[k] or (k and rest[k - 1]):
             cost *= 0.1
         scores = prior[:, None] - cost
         trace.append(scores.argmax(0))
@@ -130,25 +122,6 @@ def pitches(correct=True):
         route.append(e[route[-1]])
     path = notes[route[::-1]]
     path[rest] = 0
-    if correct:
-        # Check large octave alternatives against confident monophonic frames and
-        # the unseparated mix. Fall back on ambiguous stretches, never fill rests.
-        baseline, _ = pitches(False)
-        changed = (abs(baseline - path) >= 10) & (baseline > 0) & (path > 0)
-        for block in ndi.find_objects(ndi.label(changed)[0]):
-            ids = np.arange(len(path))[block[0]]
-            x = baseline[ids] - 40
-            y = path[ids] - 40
-            delta = np.mean(D["ms"][ids, y] - D["ms"][ids, x])
-            v = np.mean(D["conf"][ids])
-            amp = np.mean(D["fund"][ids, y] - D["fund"][ids, x])
-            support = np.mean(D["ga"][ids, y] - D["ga"][ids, x])
-            if (
-                delta < -0.20
-                or (v > 0.58 and amp < 0.28 and support < 0.12)
-                or (support < -0.20 and v > 0.49)
-            ):
-                path[ids] = baseline[ids]
     return path, p
 
 
@@ -156,6 +129,8 @@ def cleanup(path, p):
     # Prefer continuous tone to one-cell spurs without an attack
     path = path.copy()
     for j in range(1, len(path) - 1):
+        if anchored[j]:
+            continue
         a, b, c = path[j - 1 : j + 2]
         if b == a or b == c:
             continue
@@ -218,7 +193,7 @@ def split(path):
                 and (j - same > 1 or flux > 0.57)
                 and (j % 2 == 0 or flux > 0.5)
             )
-            if not repeat:
+            if not (attack[j] or (repeat and not anchored[j])):
                 out[-1]["b"] += 1
                 continue
         out.append(dict(a=j, b=j + 1, p=[int(b)]))
@@ -258,7 +233,7 @@ def gestures(seq):
             diff = pt(n) - pt(prev)
             j = n["a"]
             at = D["attack"][j]
-            if not diff and at < 0.30:
+            if not diff and at < 0.30 and not attack[j]:
                 prev["b"] = n["b"]
                 continue
             if (
@@ -343,6 +318,8 @@ def articulate(seq):
                 and D["attack"][a] > 0.27
             ):
                 amount = int(round(offset)) if offset >= 0.78 else 0.5
+                if m - max(1, int(round(amount))) <= 40:
+                    amount = 0
                 n["p"] = [m - int(round(amount))]
                 if amount == 0.5:
                     n["p"] = [m - 1]
@@ -352,6 +329,8 @@ def articulate(seq):
                     [max(4, round(100 * 0.91 / span(n))), int(amount * 50)],
                     [100, int(amount * 50)],
                 ]
+        if n.get("bend") and max(y for x, y in n["bend"]) == 0:
+            n.pop("bend")
         if span(n) >= 3:
             region = x[6:-3]
             valid = region[(abs(region - m) < 1.2)]
@@ -405,79 +384,91 @@ def articulate(seq):
     return seq
 
 
-def decode(fix=True):
-    path, p = pitches(fix)
+def decode():
+    path, p = pitches()
     seq = split(cleanup(path, p))
     # Reject a single octave jump into a sustained pitch when only the
     # subharmonic changed and no new attack occurred.
-    if fix:
-        tmp = []
-        for cur in seq:
-            if (
-                tmp
-                and cur["a"] == tmp[-1]["b"]
-                and abs(pt(tmp[-1]) - pt(cur)) in [12, 19]
-                and D["attack"][cur["a"]] < 0.285
-            ):
-                last = tmp[-1]
-                scores = [
-                    np.mean(
-                        (
-                            D["ga"]
-                            + 0.30 * D["fund"]
-                            + 0.62 * D["gs"]
-                            + 0.50 * D["ms"]
-                            + 0.66 * D["score"]
-                        )[last["a"] : cur["b"], q - 40]
-                    )
-                    for q in (pt(last), pt(cur))
-                ]
-                if scores[1] > scores[0]:
-                    last["p"] = cur["p"]
-                last["b"] = cur["b"]
-            else:
-                tmp.append(cur)
-        seq = tmp
-    if fix:
-        # In a double stop or octave unison, follow continuous upper melody
-        # only with an independent peak in either stem and contiguous support.
-        for i, n in enumerate(seq[1:-1], 1):
-            prev, nxt = seq[i - 1], seq[i + 1]
-            lo = pt(n)
-            for diff in [12, 19, -12]:
-                hi = lo + diff
-                if not 40 <= hi <= 88 or prev["b"] != n["a"] or nxt["a"] != n["b"]:
-                    continue
-                if abs(pt(prev) - lo) + abs(pt(nxt) - lo) < 22:
-                    continue
-                if abs(pt(prev) - hi) + abs(pt(nxt) - hi) > 10:
-                    continue
-                ids = np.arange(n["a"], n["b"])
-                sup = np.maximum(D["ga"][ids, hi - 40], D["ha"][ids, hi - 40])
-                harmonic = np.maximum(D["gs"][ids, hi - 40], D["hs"][ids, hi - 40])
-                if (
-                    np.mean(sup) > 0.39
-                    and harmonic.mean() > 0.55
-                    and np.mean(D["conf"][ids]) < 0.73
-                ):
-                    n["p"] = [hi]
-                    break
-        # Smooth register transitions only in the absence of clear reattacks.
-        for i in range(1, len(seq) - 1):
-            n = seq[i]
-            prev = seq[i - 1]
-            nxt = seq[i + 1]
-            if span(n) > 2 or abs(pt(prev) - pt(n)) < 11 or abs(pt(n) - pt(nxt)) < 11:
+    tmp = []
+    for cur in seq:
+        if (
+            tmp
+            and not anchored[cur["a"]]
+            and cur["a"] == tmp[-1]["b"]
+            and abs(pt(tmp[-1]) - pt(cur)) in [12, 19]
+            and D["attack"][cur["a"]] < 0.285
+        ):
+            last = tmp[-1]
+            scores = [
+                np.mean(
+                    (
+                        D["ga"]
+                        + 0.30 * D["fund"]
+                        + 0.62 * D["gs"]
+                        + 0.50 * D["ms"]
+                        + 0.66 * D["score"]
+                    )[last["a"] : cur["b"], q - 40]
+                )
+                for q in (pt(last), pt(cur))
+            ]
+            if scores[1] > scores[0]:
+                last["p"] = cur["p"]
+            last["b"] = cur["b"]
+        else:
+            tmp.append(cur)
+    seq = tmp
+    # In a double stop or octave unison, follow continuous upper melody
+    # only with an independent peak in either stem and contiguous support.
+    for i, n in enumerate(seq[1:-1], 1):
+        if anchored[n["a"]]:
+            continue
+        prev, nxt = seq[i - 1], seq[i + 1]
+        lo = pt(n)
+        for diff in [12, 19, -12]:
+            hi = lo + diff
+            if not 40 <= hi <= 88 or prev["b"] != n["a"] or nxt["a"] != n["b"]:
                 continue
-            if abs(pt(prev) - pt(nxt)) > 8 or D["attack"][n["a"]] > 0.38:
+            if abs(pt(prev) - lo) + abs(pt(nxt) - lo) < 22:
                 continue
-            lo = n["a"]
-            end = n["b"]
-            if D["conf"][lo:end].mean() < 0.42 and D["ga"][lo:end, pt(n) - 40].mean() < 0.34:
-                n["drop"] = True
-        seq = [n for n in seq if not n.get("drop")]
-    seq = gestures(seq)
-    return articulate(seq)
+            if abs(pt(prev) - hi) + abs(pt(nxt) - hi) > 10:
+                continue
+            ids = np.arange(n["a"], n["b"])
+            sup = np.maximum(D["ga"][ids, hi - 40], D["ha"][ids, hi - 40])
+            harmonic = np.maximum(D["gs"][ids, hi - 40], D["hs"][ids, hi - 40])
+            if np.mean(sup) > 0.39 and harmonic.mean() > 0.55 and np.mean(D["conf"][ids]) < 0.73:
+                n["p"] = [hi]
+                break
+    # Smooth register transitions only in the absence of clear reattacks.
+    for i in range(1, len(seq) - 1):
+        n = seq[i]
+        if anchored[n["a"]]:
+            continue
+        prev = seq[i - 1]
+        nxt = seq[i + 1]
+        if span(n) > 2 or abs(pt(prev) - pt(n)) < 11 or abs(pt(n) - pt(nxt)) < 11:
+            continue
+        if abs(pt(prev) - pt(nxt)) > 8 or D["attack"][n["a"]] > 0.38:
+            continue
+        lo = n["a"]
+        end = n["b"]
+        if D["conf"][lo:end].mean() < 0.42 and D["ga"][lo:end, pt(n) - 40].mean() < 0.34:
+            n["drop"] = True
+    seq = [n for n in seq if not n.get("drop")]
+    seq = articulate(gestures(seq))
+    hints = {n["a"]: n for n in obs["anchors"]}
+    for i, n in enumerate(seq):
+        h = hints.get(n["a"])
+        if not h or n["p"][0] != h["p"] or n["b"] != h["b"]:
+            continue
+        if "whammy" in h or "bend" in h:
+            if i:
+                seq[i - 1].pop("link", None)
+            for k in ("bend", "pm", "vib", "link", "whammy"):
+                n.pop(k, None)
+            n.update({k: h[k] for k in ("bend", "whammy") if k in h})
+        elif h.get("link") and i + 1 < len(seq) and seq[i + 1]["a"] == n["b"] and not n.get("bend"):
+            n["link"] = h["link"]
+    return seq
 
 
 def stats(seq):
@@ -490,86 +481,11 @@ def stats(seq):
     )
 
 
-def conservative(initial, candidate):
-    # Compare only phrases with common note boundaries. The agreement test
-    # can reject a proposed change, but never invents a note.
-    from .diagnose import initialize as init_metrics
-    from .diagnose import mask
-
-    init_metrics()
-
-    p0, p1 = map(mask, [initial, candidate])
-    cuts = sorted(
-        (set(n["a"] for n in initial) & set(n["a"] for n in candidate)) | {0, len(grid) - 1}
-    )
-
-    def evidence(p):
-        k = (p.round().astype(int) - 40).clip(0, 48)
-        i = np.arange(len(k))
-        w = (
-            0.30 * ev["ms"][i, k]
-            + 0.20 * ev["gs"][i, k]
-            + 0.12 * ev["ga"][i, k]
-            + 0.07 * ev["fund"][i, k]
-            + 0.21 * ev["conf"] * np.exp(-(((p - ev["cre"]) / 0.72) ** 2))
-            + 0.10 * ev["ha"][i, k]
-        )
-        return np.where(p == 0, 0, w)
-
-    diff = evidence(p1) - evidence(p0)
-
-    def leaps(block, prev, nxt):
-        seq = ([prev] if prev else []) + block + ([nxt] if nxt else [])
-        return sum(
-            max(0, abs(pt(u) - pt(v)) - 10) for u, v in zip(seq, seq[1:]) if v["a"] - u["b"] <= 1
-        )
-
-    output = []
-    accept = reject = 0
-    for a, b in zip(cuts, cuts[1:]):
-        old = [n for n in initial if a <= n["a"] < b]
-        new = [n for n in candidate if a <= n["a"] < b]
-        keep = old
-        if old != new:
-            prev = output[-1] if output else None
-            nxt = next((n for n in initial if n["a"] >= b), None)
-            better = leaps(old, prev, nxt) - leaps(new, prev, nxt)
-            gain = diff[frames(a, b)].mean()
-            if (
-                gain > 0.002
-                or (better >= 5 and gain > -0.18 and len(old) >= len(new))
-                or (gain > -0.026 and better > 0)
-            ):
-                keep = new
-                accept += 1
-            else:
-                reject += 1
-        output += keep
-    for ix, n in enumerate(output):
-        if n.get("link") and (
-            ix + 1 == len(output)
-            or n["b"] != output[ix + 1]["a"]
-            or pt(n) == pt(output[ix + 1])
-            or output[ix + 1].get("bend")
-            or abs(pt(n) - pt(output[ix + 1])) > 7
-        ):
-            n.pop("link")
-    print("phrase corrections", accept, reject)
-    write_json("decisions.json", dict(accepted=accept, rejected=reject))
-    return output
-
-
 if __name__ == "__main__":
     initialize()
     st = time.monotonic()
-    first = decode(False)
-    candidate = decode()
-    write_json("candidate.events.json", candidate)
-    seq = conservative(first, candidate)
-    for f, x in [("initial", first), ("lead", seq)]:
-        write_json(f + ".events.json", x)
-    print(stats(first), stats(seq))
-    write_json(
-        "decode_lead.json",
-        dict(seconds=round(time.monotonic() - st, 3), before=stats(first), after=stats(seq)),
-    )
+    seq = decode()
+    # The diagnostic snapshot is the same path before articulation refinement.
+    write_json("initial.events.json", seq)
+    write_json("lead.events.json", seq)
+    write_json("decode_lead.json", dict(seconds=time.monotonic() - st, notes=stats(seq)))

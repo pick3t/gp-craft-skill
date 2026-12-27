@@ -40,7 +40,7 @@ npm run check   # 离线加载 alphaTab，用 Chromium 实际生成一份测试 
 
 ## 从纯音频开始
 
-Mode 5 生成**可编辑的 GP8 初稿和人工复核清单**。它检查同弦冲突、品号范围、每小节同步点与各轨起音回读。不同把位可以产生同一实音，结构检查无法证明音高、指法和技巧与演奏完全一致。请预留逐段校对时间。
+Mode 5 生成**可编辑的 GP8 初稿和人工复核清单**。单条流程从录音生成多轨谱，按乐句在直拍、三连音、摇摆和密集速弹之间切换，鼓谱独立切分。程序检查同弦冲突、品号范围和每小节同步点，逐拍比对 GPIF 与 alphaTab 的时值、音高、弦品和延音。不同把位可以产生同一实音，结构检查无法证明音高、指法和技巧与演奏完全一致。请预留逐段校对时间。
 
 先按[音频依赖和模型准备](references/audio-transcription.md#准备依赖)安装可选的 `audio-core`、`audio-basicpitch` 与本地模型。运行时可以使用 CPU。下例的环境变量指向两个解释器与本地检查点目录，输出目录须为新目录。
 
@@ -50,9 +50,11 @@ python3 -m scripts.audio_to_gp8 run ../recording.wav ../take \
   --core-python "$CORE" --basic-python "$BASIC" --checkpoints "$MODELS" --device auto
 ```
 
+默认使用 `htdemucs_6s`。可通过 [`--guitar-plugin`](references/audio-transcription.md#可选吉他分轨插件) 指定自行核验的本地六轨分离器，只使用其中的吉他轨。Beat This! 继续分析原混音和 Demucs 的鼓轨。外部插件和权重均由使用者另备，需自行确认许可。Python 3.9+ 标准库编译器无需安装音频模型。
+
 先看 `../take/out/uncertain_regions.json`，再听 `audition.flac` 并编辑 `draft.gp`。成品包含录音。可选的[离线 A/B 审听](references/audio-transcription.md#离线盲听)可用同时间轴的两份吉他事件表生成完整乐句，在同步 TAB 和音高图中定位争议音。也可直接对照备选音频。
 
-历史盲测共 11 首，其中 3 首在算法冻结后独立留出。该组节拍 F1 为 98.48%，小节首拍 F1 为 65.71%，50 ms 窗口实音起音 F1 为 41.89%。尤其要防止全曲小节线错一拍。详见[统计边界与复核点](references/audio-transcription.md#能力与人工复核)。
+旧版历史盲测共 11 首，其中 3 首在算法冻结后独立留出。该组节拍 F1 为 98.48%，小节首拍 F1 为 65.71%，50 ms 窗口实音起音 F1 为 41.89%。这些历史数据不能估计当前默认配置的准确率。优先排查小节线错拍，并复听密集三连音中的推弦和击勾。详见[统计边界与复核点](references/audio-transcription.md#能力与人工复核)。
 
 ## 命令行工具
 

@@ -1,11 +1,10 @@
 """Evidence-limited pitch changes, note endings and continuous bends at 10 ms."""
 
-import json
-from pathlib import Path
-
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
+
+from .lattice import read, put
 
 
 def minimum_seconds(beat, density):
@@ -107,9 +106,9 @@ def release_cell(n, grid, e):
     return end
 
 
-def revise(seq, grid, q, e):
-    """Preserve the original pulse lattice. Re-index at most once when a split is accepted."""
-    extra = 2 if q == 4 else 1
+def revise(seq, grid, q, e, *, prequantized=False):
+    """Honor the unified lattice. Only standalone, unquantized input can request a split."""
+    extra = 2 if q == 4 and not prequantized else 1
     ticks = np.rint(grid * 100).astype(int)
     hard = find_peaks(e["att"], height=0.23, prominence=0.12, distance=4)[0]
     edits = []
@@ -120,7 +119,7 @@ def revise(seq, grid, q, e):
         lo, hi = ticks[a], ticks[b]
         p = n["p"][0]
         linked = n.get("link") or (j and seq[j - 1].get("link"))
-        if not linked and b - a >= 3:
+        if not linked and b - a >= 3 and not (n.get("whammy") or n.get("tremolo")):
             stop = release_cell(n, grid, e)
             if stop != b:
                 edits.append(dict(action="decay", tick=a, cells=b - stop))
@@ -163,49 +162,64 @@ def revise(seq, grid, q, e):
 
 
 def main():
-    def load(k):
-        return json.loads(Path(k + ".json").read_text())
-
-    def write(k, data):
-        Path(k + ".json").write_text(json.dumps(data, allow_nan=False))
-
-    meta = load("grid")
-    grid = np.array(meta["grid"])
-    seq, factor, edits = revise(
-        load("lead.events"),
-        grid,
-        meta["cells_per_quarter"],
+    plan = read("ensemble_plan")
+    clock = plan["clock"]
+    native = read("lattice")
+    stats = read("decision")
+    lead, _, edits = revise(
+        read("lead.events"),
+        np.array(read("grid")["grid"]),
+        clock["cells_per_quarter"],
         dict(np.load("evidence.npz")),
+        prequantized=True,
     )
-    write("lead.events", seq)
-    if factor > 1:
-        for part in ("bass", "rhythm", "keys", "drums", "initial"):
-            rows = load(part + ".events")
-            for n in rows:
-                n.update(a=n["a"] * factor, b=n["b"] * factor)
-            write(part + ".events", rows)
-        write("chords", {int(k) * factor: v for k, v in load("chords").items()})
-        meta["cells_per_quarter"] *= factor
-        meta["bar"] = [x * factor for x in meta["bar"]]
-        meta["grid"] = np.interp(
-            np.arange((len(grid) - 1) * factor + 1) / factor, np.arange(len(grid)), grid
-        ).tolist()
-        write("grid", meta)
-    input_q = meta["cells_per_quarter"] // factor
-    from .rapid import refine
-
-    density = refine(meta, dict(np.load("evidence.npz")), seq)
-    from .swing import apply
-
-    swing = apply(meta)
-    write(
+    for i, n in enumerate(lead):
+        if n["p"][0] <= 40:
+            n["p"][0] = 40
+            n.pop("bend", None)
+        if n.get("link") and (i + 1 == len(lead) or lead[i + 1]["a"] != n["b"]):
+            n.pop("link")
+    q = clock["cells_per_quarter"]
+    scale = 24 // q if stats["mixed"] else 1
+    ticks = native["ticks"]
+    for k, notes in [
+        ("lead", lead),
+        ("initial", read("initial.events")),
+        ("rhythm", read("rhythm.events")),
+        ("keys", read("keys.events")),
+    ]:
+        put(k + ".events", [dict(n, a=ticks[n["a"]], b=ticks[n["b"]]) for n in notes])
+    put("chords", {ticks[int(k)]: v for k, v in read("chords").items()})
+    for k in ("drums", "bass"):
+        put(k + ".events", [dict(n, a=n["a"] * scale, b=n["b"] * scale) for n in plan[k]])
+    final = dict(clock, kit_resolution=q)
+    if stats["mixed"]:
+        grid = clock["grid"]
+        div = stats["divisions"]
+        parts = {k: div for k in ("lead", "rhythm", "keys")}
+        parts["bass"] = [q] * len(div)
+        final.update(
+            divisions=parts,
+            bar=[i * scale for i in clock["bar"]],
+            cells_per_quarter=24,
+            grid=np.interp(
+                np.arange((len(grid) - 1) * scale + 1) / scale, np.arange(len(grid)), grid
+            ).tolist(),
+        )
+    put("grid", final)
+    # The review queue uses the same final coordinates as the score.
+    review = read("refinement")
+    for entry in review["octaves"]:
+        entry["tick"] = ticks[entry["tick"]]
+    put("refinement", review)
+    put(
         "adaptation",
         dict(
-            input_cells_per_quarter=input_q,
-            density=density,
-            swing=swing,
-            factor=24 // input_q if "accepted" in density or swing.get("converted") else factor,
+            input_cells_per_quarter=q,
+            factor=scale,
             edits=edits,
+            density=read("density"),
+            subdivision=stats,
         ),
     )
 

@@ -16,6 +16,7 @@ STAGES = (
     "decode",
     "inventory",
     "ensemble",
+    "lattice",
     "melody",
     "expression",
     "polyphony",
@@ -52,7 +53,7 @@ def compile_job(job):
     write_json(work / "score.json", result)
 
 
-def run(job, basic_python, checkpoints, device, separate):
+def run(job, basic_python, checkpoints, device, separate, plugin=None, required=False):
     work = job / "work"
     if any(work.iterdir()) or any((job / "out").iterdir()):
         raise ValueError("work and out must be empty. Prepare a new job on the host")
@@ -68,6 +69,8 @@ def run(job, basic_python, checkpoints, device, separate):
         TRANSFORMERS_OFFLINE="1",
         GP_DEVICE=device,
         GP_SEPARATE=str(int(separate)),
+        GP_PLUGIN_FILE=str(plugin.absolute()) if plugin else "",
+        GP_PLUGIN_REQUIRED=str(int(required)),
         GP_CHECKPOINTS=str(checkpoints),
         OMP_NUM_THREADS="4",
         OPENBLAS_NUM_THREADS="4",
@@ -113,7 +116,10 @@ def main():
     parser.add_argument("--basic-python", type=Path)
     parser.add_argument("--checkpoints", type=Path)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--no-separate", action="store_true")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--no-separate", action="store_true")
+    source.add_argument("--guitar-plugin", type=Path)
+    source.add_argument("--prefer-guitar-plugin", type=Path)
     parser.add_argument(
         "--verify-only", action="store_true", help="check mounts and PCM without loading any models"
     )
@@ -132,6 +138,8 @@ def main():
             args.checkpoints.resolve(),
             args.device,
             not args.no_separate,
+            args.guitar_plugin or args.prefer_guitar_plugin,
+            args.guitar_plugin is not None,
         )
     except (ValueError, RuntimeError, OSError, KeyError) as exc:
         parser.error(str(exc))

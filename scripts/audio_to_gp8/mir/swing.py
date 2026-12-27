@@ -2,8 +2,6 @@
 
 import numpy as np
 
-from .refine import read, write
-
 
 def swing_beats(beats, hits, accents):
     """Require independent guitar and drum attacks on both sides of the middle."""
@@ -81,36 +79,3 @@ def align(meta, parts, chords, supported):
         grid=grid.tolist(),
     )
     return new, changed, {int(t) * scale: v for t, v in chords.items()}, len(convert)
-
-
-def apply(meta):
-    import soundfile as sf
-
-    from .subdivisions import pulses
-
-    q = meta["cells_per_quarter"]
-    if q not in (4, 8) or any(i % q for i in meta["bar"]) or "divisions" in meta:
-        return dict(reason="mixed subdivisions or fractional pickup")
-
-    def attacks(name):
-        y, sr = sf.read(f"stems/{name}.wav", dtype="float32")
-        return pulses(y.mean(1), sr)
-
-    supported = swing_beats(meta["grid"][::q], attacks("drums"), attacks("guitar"))
-    if not supported:
-        return dict(reason="no stable cross-source swing")
-    parts = {
-        name: read(name + ".events")
-        for name in ("initial", "lead", "rhythm", "bass", "keys", "drums")
-    }
-    result = align(meta, parts, read("chords"), supported)
-    details = dict(
-        supported=len(supported), offbeat=float(np.median(list(supported.values()))), converted=0
-    )
-    if result:
-        new, rows, chords, details["converted"] = result
-        for part, seq in rows.items():
-            write(part + ".events", seq)
-        write("chords", chords)
-        write("grid", new)
-    return details

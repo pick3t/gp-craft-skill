@@ -29,7 +29,7 @@ from scripts.audio_to_gp8.common import (
 from scripts.audio_to_gp8.compiler import compile_score
 from scripts.audio_to_gp8.frets import TUNING, fret, optimize
 from scripts.audio_to_gp8.phrase_review import RATES, SR, caption, window
-from scripts.audio_to_gp8.report import readback, uncertain_regions
+from scripts.audio_to_gp8.report import readback, uncertain_regions, written_beats
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI = [sys.executable, "-B", "-m", "scripts.audio_to_gp8"]
@@ -315,6 +315,15 @@ class Integration(unittest.TestCase):
         actual = readback(gp)
         self.assertEqual([t["attacks"] for t in actual["tracks"]], [6, 6, 3, 2, 3])
         self.assertEqual(actual["bars"], 2)
+        self.assertEqual(actual["warnings"], [])
+        self.assertEqual(actual["midi_zero"], 0)
+        self.assertEqual(actual["differences"], 0)
+        self.assertGreater(actual["notes"], sum(t["attacks"] for t in actual["tracks"]))
+        wrong = written_beats(gp)
+        wrong[0][0][0][1][0][4] = True
+        with patch("scripts.audio_to_gp8.report.written_beats", return_value=wrong):
+            with self.assertRaisesRegex(RuntimeError, "GPIF mismatch"):
+                readback(gp)
         with ZipFile(gp) as z:
             self.assertEqual(z.read("Content/Assets/backing.mp3"), mp3)
             xml = z.read("Content/score.gpif")
@@ -333,6 +342,31 @@ class Integration(unittest.TestCase):
             strings = [notes[k].findtext(".//String") for k in beat.findtext("Notes", "").split()]
             strings = [s for s in strings if s is not None]
             self.assertEqual(len(strings), len(set(strings)))
+
+    def test_kit_cuts_ignore_guitar_subdivision(self):
+        mp3 = (self.job / "input/backing.mp3").read_bytes()
+        drums = [note(1, 5, 36, 42), note(6, 9, 38), note(15, 19, 36), note(20, 32, 42)]
+        native = self.root / "native.gp"
+        compile_score(grid(), dict(lead=[note(0, 32, 64)], drums=drums), mp3, native)
+        expected = written_beats(native)[-1]
+        self.assertEqual(expected[0][1][0], 240)
+        for i, ds in enumerate([[3] * 8, [4] * 8, [6] * 8, [8] * 8, [3, 4, 6, 8] * 2]):
+            meta = dict(
+                grid(),
+                bar=[0, 96, 192],
+                cells_per_quarter=24,
+                kit_resolution=4,
+                divisions={"lead": ds},
+            )
+            parts = dict(
+                lead=[note(0, 192, 64)], drums=[dict(n, a=n["a"] * 6, b=n["b"] * 6) for n in drums]
+            )
+            gp = self.root / f"mixed-{i}.gp"
+            compile_score(meta, parts, mp3, gp, scale=6)
+            self.assertEqual(written_beats(gp)[-1], expected)
+        parts["drums"][0]["a"] += 1
+        with self.assertRaisesRegex(ValueError, "off its native grid"):
+            compile_score(meta, parts, mp3, self.root / "invalid.gp", scale=6)
 
     def test_offline_cards_and_private_key(self):
         media.ffmpeg(

@@ -17,7 +17,7 @@ description: >-
 | Mode 2 · 原曲内嵌、逐小节对轨 | 整理播放顺序 → 线性深拷贝 → 信号对齐 → 写入录音与同步点 → 左原曲右合成试听 | 首拍偏移、接缝、速度单位、尾音。见坑 1、2、6 |
 | Mode 3 · 和弦名、封闭指型 | 先在目标谱表 Voice 1 挂名 → 同音色用 Voice 2，分音色用 Track 2 → 逐音复核 | 和弦名与指型分开验收、延音无重击。见坑 3–6 |
 | Mode 4 · 排谱、标注对照 | 对齐版本坐标 → alphaTab 渲染 → preview.pdf，交互校样按需生成 | 页边、碰撞、分歧标注、断网可用。见坑 6 |
-| Mode 5 · 纯音频听音扒带（Audio-to-GP8） | [匿名 PCM → 分轨与拍点 → 多源音高与指法 → 可编辑 GP8 初稿](references/audio-transcription.md) | 先查首拍、半速与倍速，再听短音、技巧和声部归属。按 `uncertain_regions.json` 逐段复核 |
+| Mode 5 · 纯音频听音扒带（Audio-to-GP8） | [匿名 PCM → 分轨与拍点 → 逐拍细分、演奏法与指法 → 可编辑 GP8 初稿](references/audio-transcription.md) | 先查首拍、半速与倍速，再听短音、技巧和声部归属。按 `uncertain_regions.json` 逐段复核 |
 
 ## 共同约定
 
@@ -30,7 +30,7 @@ description: >-
 ## 成品和验收
 
 - Mode 1–4 单曲正式成品只含最终 `<Song>.gp`、有伴奏时的 `comping.pdf`、排谱时的 `preview.pdf`，以及**当存在原谱冲突或存疑时的独立 `discrepancies.md`**（便于用户逐条对照）。Mode 1/2 默认交 GP，Mode 3 编配实音时加伴奏分谱，Mode 4 交全谱预览。多模式保留最后一版。指板 HTML/PDF 属于 5Zone，联动时一并保护。
-- Mode 5 在技能根目录用 `python3 -m scripts.audio_to_gp8` 启动，先按[音频工作流](references/audio-transcription.md)检查后端。交付 `draft.gp`、`timeline.json` 与 `uncertain_regions.json`。保留校验清单与左右声道试听供复核。不得宣称自动达到出版质量，结构合格仍须听辨和 GP8 实机确认。
+- Mode 5 在技能根目录用 `python3 -m scripts.audio_to_gp8` 启动，先按[音频工作流](references/audio-transcription.md)检查后端。默认用 `htdemucs_6s`。仅在用户配置可信的本地[吉他插件](references/audio-transcription.md#可选吉他分轨插件)时接入它的吉他轨，Beat This! 始终用原混音和可用的 Demucs 鼓轨。单次解码逐拍选择 3/4/6/8 等分，鼓谱独立切分。遇到密集三连音，重点复听推弦、击勾与重拨。交付 `draft.gp`、`timeline.json` 与 `uncertain_regions.json`。保留校验清单与左右声道试听供复核。不得宣称自动达到出版质量，结构合格仍须听辨和 GP8 实机确认。
 - comparison.pdf、裁图、渲染图、试听、DSL、构建脚本、日志与过程笔记均为过程文件。Mode 1–4 存在原谱冲突、候选读法或推定指法时，**单独输出 `discrepancies.md`**（含原页、谱行、原→线性小节、拍位、TAB/五线谱/录音依据与采用结论），并在交付回复中摘要列出；无存疑则不生成空文件。依据用户最新 GP 修错，避免用旧 DSL 整体覆盖手改。
 - 多曲目专辑/总谱 PDF 采用两层目录：`_album_shared/`（只读总谱、无损页图 `pages/`、`pages.json` 哈希与 `album_index.json/md`）与单曲独立目录。`_album_shared/` 绝不进入任何单曲清理清单。
 - **等用户在 GP8 实机确认无误后**，再按[交付和回收站流程](references/workflows.md#交付和回收站)用 [finalize.py](scripts/finalize.py) 清理。验收前只登记和预演。只允许通过 `gio trash` 处理本任务清单中的未变项，禁止对目录按白名单取反清空，原件和未知文件不碰。

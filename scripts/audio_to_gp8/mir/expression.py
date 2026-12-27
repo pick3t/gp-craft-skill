@@ -32,8 +32,10 @@ def inspect(seq):
     art = []
     dead = []
     triplets = []
-    for n in seq:
+    for idx_note, n in enumerate(seq):
         a, b = n["a"], n["b"]
+        connected = n.get("link") or (idx_note and seq[idx_note - 1].get("link"))
+        free = not connected and not any(k in n for k in ("bend", "vib", "pm"))
         m = pt(n)
         sl = frames(a, b)
         idx = (m - 39) * 6
@@ -42,9 +44,41 @@ def inspect(seq):
         conf = ev["conf"][sl].mean()
         if span(n) <= 1 and conf < 0.17 and direct < 0.22 and ev["att"][sl].max() > 0.38:
             dead.append(round(grid[a], 3))
+            if free and ev["att"][sl].max() > 0.48 and ev["ga"][sl].max() < 0.24:
+                n["dead"] = True
         if m >= 64 and direct > 0.86 and partial < 0.09 and conf > 0.83 and span(n) >= 3:
             art.append(round(grid[a], 3))
-        if "bend" in n or span(n) < 3 or n.get("vib") or n.get("link") or len(curve(n)) < 16:
+            if free and direct > 0.91 and partial < 0.045:
+                n["thin_tone"] = True
+        if free and grid[b] - grid[a] > 0.31 and conf > 0.62:
+            # Require at least four periodic attacks on the same pitch.
+            peaks = ss.find_peaks(ev["att"][sl], height=0.34, prominence=0.18, distance=4)[0]
+            if (
+                len(peaks) >= 4
+                and np.std(np.diff(peaks)) / np.mean(np.diff(peaks)) < 0.17
+                and np.mean(abs(ev["cre"][sl] - m) < 0.45) > 0.86
+            ):
+                n["tremolo"] = "1/8" if np.median(np.diff(peaks)) < 9 else "1/4"
+            y = ndi.gaussian_filter1d(ev["cre"][sl], 1.0)
+            if (
+                not n.get("tremolo")
+                and min(y) - m < -1.3
+                and min(y) - m > -8.5
+                and max(abs(np.diff(y))) < 0.49
+                and max(y) - m < 0.52
+                and abs(y[0] - m) < 0.35
+                and abs(y[-1] - m) < 0.35
+                and (ev["conf"][sl] > 0.52).mean() > 0.9
+            ):
+                at = int(np.clip(round(100 * np.argmin(y) / len(y)), 1, 99))
+                n["whammy"] = [[0, 0], [at, round((min(y) - m) * 2) * 25], [100, 0]]
+        if (
+            any(k in n for k in ("bend", "whammy", "tremolo"))
+            or span(n) < 3
+            or n.get("vib")
+            or n.get("link")
+            or len(curve(n)) < 16
+        ):
             continue
         x = ndi.gaussian_filter1d(curve(n), 1.4) - m
         if abs(np.median(x[1:5])) > 0.36 or abs(np.median(x[-9:-3])) > 0.24:
@@ -90,8 +124,9 @@ def inspect(seq):
         arcs.append(dict(time=round(grid[a], 3), amount=amount, basic_pitch=basic))
     for a, b in zip(bars, bars[1:]):
         q = meta["cells_per_quarter"]
-        for j in range(b - q, a - 1, -q):
-            s = frames(j, j + q, 0.0, 0)
+        edges = [e for e in meta.get("quarter_edges", range(a, b + 1, q)) if a <= e <= b]
+        for j, k in zip(edges, edges[1:]):
+            s = frames(j, k, 0.0, 0)
             flux = ev["att"][s]
             peaks = ss.find_peaks(flux, height=0.25, distance=7)[0] / len(flux)
             if (
