@@ -1,0 +1,98 @@
+# Mode 5 · 纯音频听音扒带（Audio-to-GP8）
+
+输入一份有权处理的本地录音，得到可编辑的 GP8 多轨初稿、逐小节时间轴和人工复核清单。已有谱只需对轨时用 [Mode 2](workflows.md#mode-2--内嵌原曲与逐小节同步)。素材、模型、任务目录与分发用文件都放在仓库外。
+
+## 准备依赖
+
+| 层 | 需要什么 | 用途 |
+|---|---|---|
+| 通用核心 | Python 3.9+ 标准库 | GPIF、ZIP、节奏切分、指法、视图、编译与严格校验。可单独导入 [compile_score](../scripts/audio_to_gp8/compiler.py) |
+| 宿主音频与回读 | FFmpeg、ffprobe、Node.js 18+，技能根目录运行 `npm install --no-audit --no-fund` | 真实编解码、准备输入、alphaTab 独立读回和试听验收。出 PDF 才需要 Chromium，见[排谱依赖](workflows.md#依赖) |
+| [audio-core](../requirements/audio-core.txt) | 独立 Python 环境，建议 3.11，匹配的 PyTorch 与 torchaudio，NumPy、SciPy、SoundFile、Beat This、torchcrepe、Demucs | 节拍、连续基频、信号分析和可选分轨。SoundFile 需要支持 FLAC 的 libsndfile |
+| [audio-basicpitch](../requirements/audio-basicpitch.txt) | 另一 Python 环境，建议 3.10，Basic Pitch 与 ONNX Runtime | 多音激活、起音、连续轮廓与短音检测。与主环境只交换匿名 WAV、数组和 JSON |
+| 可选隔离 | Linux bubblewrap、libseccomp、允许非特权用户命名空间 | 只隔离分析和编译进程。详见[本机参考配置（非强制绑定）](audio-local-example.md) |
+
+Basic Pitch 0.4.0 在非 macOS 的 Python 3.11+ 上声明了较旧的 TensorFlow 依赖，Python 3.12 可能找不到兼容包。独立的 Python 3.10 环境可使用 ONNX 推理，避免让这一限制影响通用核心或主分析环境。分组文件列出直接依赖，不锁定特定显卡或操作系统。请按设备安装匹配的 PyTorch 发行包，ONNX 的 CPU 和 GPU 发行包只选一个。
+
+以下命令均从技能根目录执行。示例用 POSIX shell，其他平台传入各自解释器的完整路径，虚拟环境不需要激活。
+
+```sh
+python3.11 -m venv ../audio-core
+python3.10 -m venv ../audio-basicpitch
+CORE=../audio-core/bin/python
+BASIC=../audio-basicpitch/bin/python
+MODELS=../checkpoints
+"$CORE" -m pip install -r requirements/audio-core.txt
+"$BASIC" -m pip install -r requirements/audio-basicpitch.txt
+"$CORE" -m scripts.audio_to_gp8.mir.models "$MODELS"
+python3 -m scripts.audio_to_gp8 preflight
+```
+
+只有安装和显式执行 `mir.models` 时需要联网获取缺少的依赖或检查点。请先确认对应的第三方许可。已有离线缓存时，上述模型命令只核对所需文件的 SHA-256。可为它加 `--no-separate` 只准备节拍模型。运行前校验本地节拍、按需分轨、torchcrepe 和 ONNX 权重，缺失或内容不符会停止。仓库不分发权重。
+
+## 一次运行
+
+```sh
+python3 -m scripts.audio_to_gp8 run ../recording.flac ../take \
+  --core-python "$CORE" --basic-python "$BASIC" --checkpoints "$MODELS" --device auto
+```
+
+- `../take` 必须尚不存在。保留原始录音，失败时检查阶段日志，重试使用新目录。默认以当前解释器运行 audio-core，可显式指定。单独录制的吉他可加 `--no-separate`，直接分析混音，缺少独立鼓、贝斯与键盘证据时不推断这些声部。
+- `--device auto` 分别探测 PyTorch 和 ONNX 可用后端，可混用。`cpu` 两者都用 CPU，`cuda` 要求两者均能初始化 CUDA。探测信息写入清单。不要把提供程序名称解读为所有算子都在 GPU 上执行。
+- 运行自动执行 `preflight`。宿主在内存合成 250 ms 立体声短音，逐一编码 WAV、FLAC、MP3，用 ffprobe 验声道和采样率，再解码校验帧数与信号。无损格式逐字节比较，MP3 容许编码延迟。若显示 `libblas.so.3` 等加载错误，先修复**宿主** FFmpeg 的依赖链。若错误在 `extract_probe` 或 `basicpitch_probe`，检查相应分析环境、权重及可见动态库。
+- 宿主只读取第一条音频流，去掉封面、章节和标签，生成 44.1 kHz、立体声、16 位两块式 RIFF PCM 和 224 kb/s 内嵌 MP3。以解码 PCM 第 0 帧为零点，时间单位为立体声采样帧。录音哈希和代码指纹保留在宿主，工作进程验证输入清单。去掉元数据仍可能听出作品，默认本地运行也不提供文件系统隔离。
+
+### 分步执行与职责
+
+下面三步与普通 `run` 共用入口。宿主负责所有 FFmpeg 和 Node 调用，分析进程用 SoundFile 读写 WAV/FLAC。只有最后一步成功且生成完整清单，才进入交付复核。
+
+```sh
+python3 -m scripts.audio_to_gp8 prepare ../recording.wav ../split-run
+"$CORE" -m scripts.audio_to_gp8.worker --job ../split-run \
+  --basic-python "$BASIC" --checkpoints "$MODELS" --device cpu
+python3 -m scripts.audio_to_gp8 finish ../split-run
+```
+
+工作进程只使用显式指定的根目录和已挂载的 `input`、`work`、`out`。用 `--verify-only` 可在不加载模型的情况下检查挂载、PCM 和哈希。宿主 `finish` 复核代码、输入及嵌入伴奏指纹。工作目录只用于本次任务，不能把他人提供的任务目录当可信输入。
+
+## 从分析到成品
+
+1. 任选分轨或独奏输入。对齐混音和鼓的节拍、首拍及瞬态证据，比较半速、原速、倍速与相位。检查弱起、局部拍号、长窗稳定性、跨声部摇摆和淡出。证据不足时保留候选，无法建立可靠小节网格时停止。
+2. 融合 5 ms 基频轨迹、多个频谱窗、Basic Pitch 音符、起音与轮廓。短音密度高时把最短音时长自适应设在 35–60 ms，通常为 46 ms。连续曲线和重拨证据用于推弦、回落、滑音、击勾弦、揉弦与摇把候选。三连音和二分细分可在同一轨切换。
+3. 吉他主线与贝斯用 Viterbi 选择弦、品和左手位置。伴奏吉他在同时发音的可行弦组中选路径。按标准调弦检查吉他 0–24 品、贝斯 0–22 品，低音需要时启用五弦贝斯。无法实现的连奏标志可撤销，无合法弦品的音组会停止编译。电钢琴用标准谱，鼓用轨内发音索引。根据证据增减伴奏轨。
+4. 编译器按小节帧差写四分音符速度和 SyncPoint，用 `gpsv_views.py` 建视图，通过 `gp8_validate.py` 调用 `gp8_instruments.py`。从实际 GPIF 回读音符、连线与曲线，再独立合成试听右声道。宿主比较 alphaTab 的小节和逐轨起音数，用 `audition_check.py` 检查时长、活动、相关性与削波。
+5. 推理固定 Python、NumPy、PyTorch、ONNX 和试听种子，记录实际后端和版本。相同事件、设置和伴奏可确定性重编译。不同驱动、硬件和模型运行可能出现浮点差异。
+
+| `out/` 文件 | 用法 |
+|---|---|
+| `draft.gp` | 可编辑初稿，包含录音，交付前核对授权 |
+| `timeline.json` | 每小节起始帧、末端边界、速度、拍号及弱起。秒数为帧号除以 44100 |
+| `uncertain_regions.json` | `first_bar` 从 1 起算，`start_s`、`end_s` 定位，`reasons` 记录复核原因。支持度只衡量信号一致性 |
+| `audition.flac` | 左侧原音，右侧按 GPIF 重合成。先听强拍，再听音头、延音和放弦 |
+| `pipeline_manifest.json` | 代码与输入哈希、参数、实际后端、拍速候选、各轨起音、读回和验收结果 |
+
+程序接口 `compile_score(meta, parts, backing, destination, chords)` 接收网格字典、按声部命名的事件列表、MP3 字节、新 GP 路径和可选的格点到和弦名映射。事件用整数半开区间 `[a,b)`、实音 MIDI 列表 `p` 和力度 `vel`。同轨同时发声合并为一组。完整输入范例见[合成编译测试](../tests/test_audio_to_gp8.py)。
+
+## 离线盲听
+
+准备一份同起点、同长度的备选合成，按复核清单生成本地 HTML。若备选也是左右对照试听，加 `--right` 只取右声道。
+
+```sh
+python3 -m scripts.audio_to_gp8 cards ../take ../alternate.wav ../review --limit 8
+```
+
+每张卡含原音和两份等 RMS 的单声道候选，A/B 顺序逐卡独立随机化，支持变速和锁票导出。只向获授权的评委提供 `review.html`，保管人另存 `private.json`。用匹配的 `id` 对照投票数组和从 1 起算的 `draft` 映射。变速保调取决于本地播放器。离线页内嵌真实音频，勿上传到公共仓库。
+
+## 能力与人工复核
+
+历史 11 首分为开发 3 首、验证 5 首和冻结留出 3 首。前 8 首的统一版结果含开卷后的同缓存回归。最后 3 首是当时独立留出的样本，均来自同一曲集。该组宏平均节拍 F1 为 98.48%，首拍 F1 为 65.71%，50 ms 起音窗实音 F1 为 41.89%，加时值后为 23.45%。这些是历史算法结果，移植后的合成测试只验证工程行为。不能据此推断其他风格的准确率或保证出版级零误音。
+
+| 先听哪里 | 如何复核 |
+|---|---|
+| 慢板、半拍感、弱起 | 用前奏和中段两个独立重音核对小节第 1 拍，检查第 3 拍错当首拍以及全曲整拍偏移 |
+| 小于 100 ms 的极速连音、十六分摇摆 | 慢放对照拨弦与音头，分开确认三连、直拍和后置反拍 |
+| 掌根闷音、跨弦延音、双音异幅摇把 | 逐弦核对闷音、重击和弯音回位。整拍摇把与逐弦推弦可能互相混淆 |
+| 弱低频、尼龙弦长延音、第二吉他与电钢琴 | 查低音八度、声部串音、漏轨、长音误截及尾奏被提前裁掉 |
+| 宽音程泛音滑音、换把与装饰音 | 区分实音、分音及触弦位置。合法弦品仍可能与原演奏相差很大 |
+
+保存修订副本，重跑严格体检，在 GP8 桌面端确认打开、声音路由、速度、连线与视图。听辨结果和实机验收状态分开报告。

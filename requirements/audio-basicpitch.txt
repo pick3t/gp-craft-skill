@@ -1,0 +1,6 @@
+# Separate interpreter (Python 3.10 recommended). Use only one ONNX runtime.
+setuptools<81
+numpy>=1.26,<2
+scipy>=1.11
+basic-pitch==0.4.0
+onnxruntime>=1.17

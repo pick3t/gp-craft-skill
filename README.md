@@ -1,12 +1,12 @@
 # gp-craft-skill
 
-**让扫描谱变成能改、能跟原曲练、能逐小节复核的 Guitar Pro 8 工程。**
+**让扫描谱或录音变成能改、能跟原曲练、能逐小节复核的 Guitar Pro 8 工程。**
 
 这是一套给吉他手和 AI Agent 共用的制谱流程。吉他手可以从一行模糊的 TAB 开始，拿五线谱和录音交叉核对。开发者可以直接用随附的 Python 工具，检查 GPIF 结构、重建分谱视图、验收左右声道试听文件。
 
 [快速上手](#快速上手) · [操作手册](references/workflows.md) · [GP8 实机排错](references/gp8-pitfalls.md) · [English](#english)
 
-## 四种模式，可自由组合
+## 五种模式，可自由组合
 
 | 我手里有… | 工作流 | 怎么判断做对了 |
 | --- | --- | --- |
@@ -14,6 +14,7 @@
 | ② 谱和原曲录音 | 按实际演奏展开反复与跳转，内嵌音频，逐小节写同步点 | 保留部分音头独立测偏差。左耳原曲、右耳制谱合成，听接缝与尾音 |
 | ③ 缺和弦名或伴奏的旋律谱 | 在 Voice 1 挂原生和弦名，用 Voice 2 或独立轨写伴奏 | 分开核对和弦显示和实际发声，检查延音是否误触发 |
 | ④ 需要排版、版本对照或归档的成谱 | alphaTab 离线排谱，输出预览，核对标注后按清单清理 | 检查跨行、碰撞、页边和分谱。先预演，实机验收后才移至回收站 |
+| ⑤ 只有录音 | [Mode 5 · 纯音频听音扒带（Audio-to-GP8）](references/audio-transcription.md)，生成可编辑的多轨初稿，内嵌原音并逐小节同步 | 复核首拍相位、技巧和乐器归属。按清单定位到秒，听左原音和右侧回读合成 |
 
 ## 快速上手
 
@@ -24,7 +25,7 @@ cd gp-craft-skill
 python3 -m unittest -v
 ```
 
-结构检查与视图重建只需 Python 3.9+ 标准库。音频集成测试需要 ffprobe 和 ffmpeg，缺少时跳过并报告。按需安装 Poppler（拆页）、FFmpeg（对轨与试听）、GIO（回收站）。排谱另需 Node.js 18+、npm 和中文字体，系统包见[依赖清单](references/workflows.md#依赖)。
+结构检查与视图重建只需 Python 3.9+ 标准库。音频集成测试需要 ffprobe 和 ffmpeg。全套回归另需 Node 依赖和 audio-core 数值库，Linux 隔离测试用 bubblewrap。按需安装 Poppler（拆页）、FFmpeg（对轨与试听）、GIO（回收站）。排谱另需 Node.js 18+、npm 和中文字体，系统包见[依赖清单](references/workflows.md#依赖)。
 
 ```sh
 npm run setup   # 首次联网安装 alphaTab、Playwright 和 Chromium
@@ -36,6 +37,22 @@ npm run check   # 离线加载 alphaTab，用 Chromium 实际生成一份测试 
 > 用 $gp-craft-skill 读取我提供的扫描谱和录音。先做第一行四小节，保留原件。把五线谱与 TAB 对不上的地方标出来，给我一份可编辑 GP8 和逐行对照，等我确认再展开反复和对轨。
 
 识谱、编译与拍点判断由 Agent 根据具体曲目完成。下列工具各自解决一个验收问题，不能单独把任意 PDF 一键转完。
+
+## 从纯音频开始
+
+Mode 5 生成**可编辑的 GP8 初稿和人工复核清单**。它检查同弦冲突、品号范围、每小节同步点与各轨起音回读。不同把位可以产生同一实音，结构检查无法证明音高、指法和技巧与演奏完全一致。请预留逐段校对时间。
+
+先按[音频依赖和模型准备](references/audio-transcription.md#准备依赖)安装可选的 `audio-core`、`audio-basicpitch` 与本地模型。运行时可以使用 CPU。下例的环境变量指向两个解释器与本地检查点目录，输出目录须为新目录。
+
+```sh
+python3 -m scripts.audio_to_gp8 preflight
+python3 -m scripts.audio_to_gp8 run ../recording.wav ../take \
+  --core-python "$CORE" --basic-python "$BASIC" --checkpoints "$MODELS" --device auto
+```
+
+先看 `../take/out/uncertain_regions.json`，再听 `audition.flac` 并编辑 `draft.gp`。成品包含录音。可选的[离线 A/B 审听](references/audio-transcription.md#离线盲听)需要另一份同时间轴的候选音频。
+
+历史盲测共 11 首，其中 3 首在算法冻结后独立留出。该组节拍 F1 为 98.48%，小节首拍 F1 为 65.71%，50 ms 窗口实音起音 F1 为 41.89%。尤其要防止全曲小节线错一拍。详见[统计边界与复核点](references/audio-transcription.md#能力与人工复核)。
 
 ## 命令行工具
 
@@ -61,7 +78,7 @@ python3 scripts/finalize.py ../song/delivery.gp --manifest ../song-check.json --
 
 有预览、伴奏或差异记录时，登记与预演应传入相同的保护选项。仅在 GP8 实机确认后才考虑执行清理，详见[交付和回收站](references/workflows.md#交付和回收站)。
 
-## 11 首实战，11 次迭代
+## 扫描转谱实战，11 次迭代
 
 在一套 **86 页**的扫描曲集上，从 `f245f47` 到 `1d9c9c7` 连续 11 次提交，逐步补全了分谱视图、摇把回位、跨行连音、反复框相位、摇摆节奏留出验证等规则。具体判断方法收在[排错记录](references/gp8-pitfalls.md)。
 
@@ -80,4 +97,4 @@ python3 scripts/finalize.py ../song/delivery.gp --manifest ../song-check.json --
 
 ## English
 
-An Agent Skill for editable Guitar Pro 8 transcription from scanned pages, bar-by-bar audio sync, native chord labels and accompaniment, and offline alphaTab proofing. Start with [SKILL.md](SKILL.md) or run the Python tools directly. Python 3.9+ covers structural validation and score views. For rendering, use Node.js 18+, then `npm run setup` and `npm run check`. Bring your own authorized scores and recordings. No music assets are distributed here.
+An Agent Skill for editable Guitar Pro 8 transcription from scanned pages or [audio-only recordings](references/audio-transcription.md), bar-by-bar audio sync, native chord labels and accompaniment, and offline alphaTab proofing. Start with [SKILL.md](SKILL.md) or run the Python tools directly. Python 3.9+ covers structural validation and score views. For rendering, use Node.js 18+, then `npm run setup` and `npm run check`. Audio inference uses optional, separate Python environments. Treat the synchronized score as a draft and review the flagged intervals by ear. Bring your own authorized scores and recordings. No music assets are distributed here.

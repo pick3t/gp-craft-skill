@@ -19,3 +19,10 @@ ms-playwright/
 __pycache__/
 !/README.md
 !/LICENSE
+!/scripts/audio_to_gp8/
+!/scripts/audio_to_gp8/*.py
+!/scripts/audio_to_gp8/*.cjs
+!/scripts/audio_to_gp8/mir/
+!/scripts/audio_to_gp8/mir/*.py
+!/requirements/
+!/requirements/audio-*.txt
