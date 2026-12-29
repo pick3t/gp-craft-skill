@@ -96,6 +96,7 @@ class MultiTrack(unittest.TestCase):
         if files is None:
             files = gv.build_views_from_gpif(xml)
         with ZipFile(self.src, "w") as z:
+            z.writestr("VERSION", b"7.0")
             z.writestr(layout.SCORE, xml)
             for k, v in files.items():
                 z.writestr(k, v)

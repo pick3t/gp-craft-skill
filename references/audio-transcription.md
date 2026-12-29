@@ -97,6 +97,8 @@ python3 -m scripts.audio_to_gp8 finish ../split-run
 | `audition.flac` | 左侧原音，右侧按 GPIF 重合成。先听强拍，再听音头、延音和放弦 |
 | `pipeline_manifest.json` | 代码与输入哈希、参数、实际后端、拍速候选、各轨起音、读回和验收结果 |
 
+交付前用 GP8 打开实际交付文件，确认总谱、吉他 TAB、音频波形和第一个同步点的速度。把副本另存后核对键盘延音与实际音高。结构检查和 alphaTab 不能取代桌面端验收，未实测时请注明。程序化导出使用 ZIP 版本 `7.0`，音频路径保留 CDATA，时间轴按 `(FrameOffset − FramePadding) / 44100` 回读。详见[实机排错记录](gp8-pitfalls.md)。
+
 程序接口 `compile_score(meta, parts, backing, destination, chords)` 接收网格字典、按声部命名的事件列表、MP3 字节、新 GP 路径和可选的格点到和弦名映射。事件用整数半开区间 `[a,b)`、实音 MIDI 列表 `p` 和力度 `vel`。同轨同时发声合并为一组。完整输入范例见[合成编译测试](../tests/test_audio_to_gp8.py)。
 
 ## 离线盲听

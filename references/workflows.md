@@ -117,6 +117,9 @@ python3 scripts/finalize.py "$@" --apply --gp8-confirmed
 
 | 选项或诊断 | 用法与边界 |
 |---|---|
+| ZIP_VERSION、PART_CONFIG_MISSING | ZIP 根成员 VERSION 必须为三个字节 `7.0`，有分谱视图须保留匹配的 PartConfiguration |
+| AUDIO_PATH_CDATA、SYNC_ORIGIN | 本地录音的 EmbeddedFilePath 须写入 CDATA。线性同步的第一小节起点为帧 0，用 FramePadding 表达前奏 |
+| PIANO_NOTE_ORDER | 电钢琴有显式 MIDI 时先写 InstrumentArticulation，再写音符 Properties，核查另存后的延音 |
 | INVALID_ID、BROKEN_REF、DURATION | 按对象类别检查定义及引用，逐轨逐声部用有理数验拍。-1 空槽不计，单独全休止按拍号，标明的弱起按实长，自由拍不强制满拍 |
 | `--independent` | 在展开构建后检查共享引用，编辑器再存可能合并相同对象 |
 | `--expect-bars N`、`--expect-attacks N` | 核书写小节数及伴奏起音。默认 `--comping-track 0 --comping-voice 2`，独立第二轨用 `--comping-track 1 --comping-voice 1`。在首个谱表按有实际品号的新起音 Beat 计，排除装饰音、闷音、斜杠和纯延音 |

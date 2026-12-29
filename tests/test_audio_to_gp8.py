@@ -16,6 +16,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
+from scripts import gp8_validate
 from scripts.audio_to_gp8 import media, worker
 from scripts.audio_to_gp8.cards import cards, questions, reveal
 from scripts.audio_to_gp8.common import (
@@ -342,6 +343,61 @@ class Integration(unittest.TestCase):
             strings = [notes[k].findtext(".//String") for k in beat.findtext("Notes", "").split()]
             strings = [s for s in strings if s is not None]
             self.assertEqual(len(strings), len(set(strings)))
+
+    def test_desktop_container_and_sync_origin(self):
+        # Nonzero pickup and tied keyboard chords cover desktop-only import failures.
+        timing = grid()
+        timing.update(frames=[2205, 2 * RATE + 2205, 4 * RATE + 2205], duration=4.05)
+        parts = dict(lead=[note(0, 32, 60)], keys=[note(0, 32, 60, 64, 67)])
+        gp = self.root / "desktop.gp"
+        compile_score(timing, parts, (self.job / "input/backing.mp3").read_bytes(), gp)
+        score = "Content/score.gpif"
+        with ZipFile(gp) as z:
+            files = {name: z.read(name) for name in z.namelist()}
+        self.assertEqual(files["VERSION"], b"7.0")
+        xml = files[score]
+        self.assertIn(b"<EmbeddedFilePath><![CDATA[Content/Assets/backing.mp3]]>", xml)
+        g = ET.fromstring(xml)
+        self.assertTrue(g.findtext("GPVersion").startswith("8."))
+        padding = int(g.findtext("BackingTrack/FramePadding"))
+        frames = [int(n.text) for n in g.findall(".//Automation/Value/FrameOffset")]
+        self.assertEqual(frames[0], 0)
+        self.assertEqual([f - padding for f in frames], timing["frames"][:-1])
+        self.assertTrue(g.findall('Notes/Note/Tie[@destination="true"]'))
+        for n in g.findall("Notes/Note"):
+            tags = [child.tag for child in n]
+            self.assertLess(tags.index("InstrumentArticulation"), tags.index("Properties"))
+        for field in g.findall("Tracks/Track/InstrumentSet//InputMidiNumbers"):
+            self.assertFalse(field.text)
+
+        def audit(members):
+            path = self.root / "probe.gp"
+            with ZipFile(path, "w") as z:
+                for name, data in members.items():
+                    if data is not None:
+                        z.writestr(name, data)
+            args = gp8_validate.parser().parse_args(["--linear", "--strict", str(path)])
+            return gp8_validate.Audit(path, args).run(path)
+
+        optional = ("meta.json", "Content/Preferences.json", "Content/BinaryStylesheet")
+        self.assertEqual(audit({k: v for k, v in files.items() if k not in optional})["status"], "PASS")
+        bad_path = xml.replace(b"<![CDATA[Content/Assets/backing.mp3]]>", b"Content/Assets/backing.mp3")
+        bad_frame = xml.replace(b"<FrameOffset>0<", b"<FrameOffset>2205<")
+        articulation = b"<InstrumentArticulation>0</InstrumentArticulation>"
+        bad_notes = xml.replace(articulation, b"").replace(b"</Note>", articulation + b"</Note>")
+        for code, change in (
+            ("ZIP_VERSION", {"VERSION": b"8.0.0"}),
+            ("ZIP_VERSION", {"VERSION": b"7.0\n"}),
+            ("ZIP_VERSION", {"VERSION": None}),
+            ("PART_CONFIG_MISSING", {"Content/PartConfiguration": None}),
+            ("AUDIO_PATH_CDATA", {score: bad_path}),
+            ("SYNC_ORIGIN", {score: bad_frame}),
+            ("PIANO_NOTE_ORDER", {score: bad_notes}),
+        ):
+            with self.subTest(code=code):
+                result = audit({**files, **change})
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual(result["issues"][code]["level"], "ERROR")
 
     def test_kit_cuts_ignore_guitar_subdivision(self):
         mp3 = (self.job / "input/backing.mp3").read_bytes()

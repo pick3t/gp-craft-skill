@@ -3,13 +3,15 @@ Integer rhythm lattice, ties across metric boundaries, one Voice 1 per staff.
 """
 
 import re
+import struct
 import zipfile
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from xml.etree import ElementTree as ET
+from xml.sax.saxutils import unescape
 
-from ..gp8_validate import Audit, parser
+from ..gp8_validate import CONTAINER_VERSION, Audit, parser
 from ..gpsv_views import build_views_from_gpif
 from .common import RATE
 from .frets import finger
@@ -115,7 +117,7 @@ def instrument(track, kind, name):
             }[head],
             TechniquePlacement="Outside",
             TechniqueSymbol="None",
-            InputMidiNumbers=gm,
+            InputMidiNumbers=gm if kind == "drumKit" else None,
             OutputMidiNumber=gm,
         )
 
@@ -145,7 +147,7 @@ def make_track(parent, i, data, board, labels):
         Name=name,
         ShortName=short,
         Color=color,
-        LayoutSettings=0,
+        IconId={"electricGuitar": 4, "electricPiano": 10, "electricBass": 5, "drumKit": 18}[kind],
         PlaybackState="Default",
     )
     fields(add(tr, "Transpose"), Chromatic=0, Octave=-1 if board else 0)
@@ -232,7 +234,10 @@ def note_xml(parent, n, p, a, b, src, previous, following, sharps):
     obj = add(parent, "Note", id=num)
     drum = src == "drums"
     tab = src in ("lead", "rhythm", "bass")
-    ps = add(obj, "Properties")
+    # The desktop importer applies articulation defaults as it reads the note.
+    # Serialize explicit pitch and string properties last, after tie flags.
+    add(obj, "InstrumentArticulation", ART[p] if drum else 0)
+    ps = ET.Element("Properties")
     if src == "rhythm" or "strings" in n:
         i = n["p"].index(p)
         prop(ps, "String", "String", n["strings"][i])
@@ -292,7 +297,7 @@ def note_xml(parent, n, p, a, b, src, previous, following, sharps):
         )
         if origin or dest:
             add(obj, "Tie", origin=booltxt(origin), destination=booltxt(dest))
-    add(obj, "InstrumentArticulation", ART[p] if drum else 0)
+    obj.append(ps)
     return num
 
 
@@ -420,7 +425,9 @@ def sync(master, meta, TRACKS):
             add(a, "Value"),
             BarIndex=i,
             BarOccurrence=0,
-            FrameOffset=frame,
+            # GP8 anchors its first sync point at zero. The source lead-in
+            # lives in BackingTrack/FramePadding, including fractional pickups.
+            FrameOffset=frame - meta["frames"][0],
             OriginalTempo=f"{bpm:.6f}",
             ModifiedTempo=f"{bpm:.6f}",
         )
@@ -435,6 +442,30 @@ def percussion(l, h, a, b, bar, kit, meter):
         pickup = int(meter.split("/")[0]) * kit - (b - a) if bar == 0 else 0
         for u, w in chunks(l, h, a, pickup, kit):
             yield u, w, (w - u) * 4 / kit
+
+
+def chord_style():
+    """Hide the empty chord grids in the header while retaining beat labels."""
+    keys = (b"Global/DrawChords", b"System/drawChordInScore")
+    # Big-endian entry count, byte-prefixed ASCII key, boolean type and false.
+    return struct.pack(">I", len(keys)) + b"".join(
+        bytes([len(k)]) + k + bytes([0, 0]) for k in keys
+    )
+
+
+def serialize(root):
+    """Write the text fields GP8 reads as CDATA, including the embedded asset URI."""
+    xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+    def cdata(match):
+        value = unescape(match[2].decode("utf-8")).replace("]]>", "]]]]><![CDATA[>")
+        return match[1] + b"<![CDATA[" + value.encode("utf-8") + b"]]>" + match[3]
+
+    # Match only leaf element text. A sound selector is distinct from tempo
+    # values and the structured values of sync points.
+    fields = rb"Title|SubTitle|Name|ShortName|Path|Chord|OriginalFilePath|EmbeddedFilePath"
+    xml = re.sub(rb"(<(?:" + fields + rb")>)([^<>]+)(</[^>]+>)", cdata, xml)
+    return re.sub(rb"(<Value>)(MIDI/[^<>]+)(</Value>)", cdata, xml)
 
 
 def assemble(meta, data, boards, chords, backing):
@@ -501,9 +532,10 @@ def assemble(meta, data, boards, chords, backing):
     )
     fields(
         add(root, "BackingTrack"),
+        Enabled="true",
         Source="Local",
         AssetId=0,
-        FramePadding=0,
+        FramePadding=-meta["frames"][0],
         Volume=1,
         Balance=0,
     )
@@ -592,10 +624,12 @@ def assemble(meta, data, boards, chords, backing):
     for i, name in enumerate(["Full score"] + [tr[1] for tr in TRACKS], 1):
         view = add(views, "ScoreView", id=i)
         add(view, "Name", name)
-    xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    xml = re.sub(b"<Chord>([0-9]+)</Chord>", rb"<Chord><![CDATA[\1]]></Chord>", xml)
+    xml = serialize(root)
     files = {
-        "VERSION": b"8.0.0",
+        "VERSION": CONTAINER_VERSION,
+        "meta.json": b'{"hasAudio":true,"version":"1.0.0"}',
+        "Content/Preferences.json": b'{"view":{"backingTrackVisible":true,"backingTrackHeight":240}}',
+        "Content/BinaryStylesheet": chord_style(),
         "Content/score.gpif": xml,
         assetpath: backing,
     }

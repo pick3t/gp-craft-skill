@@ -148,6 +148,12 @@ class Instruments:
                        f"{loc} InstrumentArticulation={raw!r}, definitions={len(arts)}")
             return
         if not drum:
+            # The desktop reader can overwrite explicit keyboard pitches and
+            # discard their ties when it encounters the articulation last.
+            if self.types[ti] == "electricPiano" and property_text(note, "Midi", "Number"):
+                tags = [child.tag for child in note]
+                if tags.index("Properties") < tags.index("InstrumentArticulation"):
+                    self.issue("PIANO_NOTE_ORDER", f"{loc} write InstrumentArticulation before Properties")
             return
         # A GM pitch can also be an in-range index for a different instrument.
         art = arts[idx]

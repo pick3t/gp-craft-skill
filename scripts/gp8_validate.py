@@ -19,6 +19,8 @@ else:
     import gp8_layout as layout
     from gp8_instruments import Instruments, check_diagram
 
+# ZIP container version. The independent GPIF/GPVersion can be 8.x.
+CONTAINER_VERSION = b"7.0"
 CLOCK = 44100
 UNITS = {1: .5, 2: 1, 3: 1.5, 4: 2, 5: 3}
 DURATION = {"Long": 16, "DoubleWhole": 8, "Breve": 8, "Whole": 4,
@@ -38,22 +40,27 @@ def number(s):
     return n
 
 
-def raw_chords(xml):
-    """ElementTree loses CDATA boundaries. Use lexical events for Beat/Chord."""
+def raw_chords(xml, asset_paths=None):
+    """Check CDATA before ElementTree normalizes chord and asset text."""
     p = expat.ParserCreate(namespace_separator="}")
     stack, values = [], defaultdict(list)
     active = False
-    beat = None
+    beat = asset = None
 
     def start(tag, attrs):
-        nonlocal beat
+        nonlocal beat, asset
         stack.append(tag.rsplit("}", 1)[-1])
+        if stack[-2:] == ["Assets", "Asset"]:
+            asset = attrs.get("id")
         if stack[-2:] == ["Beats", "Beat"]:
             beat = attrs.get("id")
         if stack[-3:] == ["Beats", "Beat", "Chord"]:
             values[beat].append([False, ""])
 
     def characters(data):
+        if (asset_paths is not None and stack[-3:] == ["Assets", "Asset", "EmbeddedFilePath"]
+                and data.strip()):
+            asset_paths[asset] = active and asset_paths.get(asset, True)
         if stack[-3:] == ["Beats", "Beat", "Chord"] and data.strip():
             segment = values[beat][-1]
             segment[0] |= not active
@@ -541,6 +548,7 @@ class Audit:
                 self.results["part_configuration"] = parts._asdict()
                 groups = layout.check_parts(parts, ids, ntracks)
             elif ids:
+                self.issue("PART_CONFIG_MISSING", "GP8 views require Content/PartConfiguration")
                 groups = layout.view_tracks(len(ids), ntracks)
             else:
                 return  # Legacy GPIF, no view information.
@@ -636,6 +644,8 @@ class Audit:
                 self.issue("AUDIO_ASSET", f"Missing local audio asset id={key}")
             else:
                 self.results["embedded_bytes"] = z.getinfo(path).file_size
+                if not self.asset_paths.get(key, False):
+                    self.issue("AUDIO_PATH_CDATA", f"Asset {key} EmbeddedFilePath needs CDATA in GP8")
         return int(text(backing, "FramePadding", "0"))
 
     def sync(self, autos, z):
@@ -684,6 +694,8 @@ class Audit:
             for key, n in (("Modified", bpm), ("Original", original)):
                 if n <= 0 or not self.opts.min_bpm <= n <= self.opts.max_bpm:
                     self.issue("SYNC_BPM", f"{where} {key}Tempo={n:.4f}")
+            if self.opts.linear and i == 0 and bar == 0 and pos == 0 and frame != 0:
+                self.issue("SYNC_ORIGIN", "Start FrameOffset at 0 and encode the lead-in in FramePadding")
             if pos == 0:
                 starts.add(bar)
                 if self.qpm[bar] and abs(original-self.qpm[bar]) > .1:
@@ -732,8 +744,11 @@ class Audit:
                     self.issue("ZIP_DUP", "Duplicate archive members")
                 if z.testzip() is not None:
                     raise ValueError("ZIP CRC failed")
-                xml = z.read("Content/score.gpif")
-                self.lexical = raw_chords(xml)
+                if "VERSION" not in z.namelist() or z.read("VERSION") != CONTAINER_VERSION:
+                    self.issue("ZIP_VERSION", "GP8 requires the three bytes 7.0 in the root VERSION entry")
+                xml = z.read(layout.SCORE)
+                self.asset_paths = {}
+                self.lexical = raw_chords(xml, self.asset_paths)
                 self.g = ET.fromstring(xml)
                 for node in self.g.iter():
                     node.tag = node.tag.rsplit("}", 1)[-1]

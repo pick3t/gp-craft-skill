@@ -93,6 +93,10 @@
 **症状**　SVG/PDF 和回读都正确，GP8 打开、切换分谱或播放时表现不同。**根因**　第三方解析器和 GP8 对引用、样式、缓存、同步点的处理存在差异。
 
 **修复**　用同版本、同谱表与相近功能的原生文件对照 ZIP 成员、XML 词法、视图与样式。每次只改必要范围。涉及多种改动时保留可比较的中间版，便于逐项定位。另注意以下实测边界：
+- **Windows GP 8.1.5.31 拒绝打开**　先查 ZIP 根目录的 `VERSION`。实机双向对照中，把它改成三个 ASCII 字节 `7.0` 即可打开。把可用文件的同一项改成 `8.0.0` 就复现失败。不要添加换行或 BOM。XML 内的 `GPVersion` 和 `GPRevision` 单独保留。带 `.gpsv` 的多轨样本仅删除 `Content/PartConfiguration` 就导致桌面端退出。此类视图必须有一致的轨序与显示掩码。
+- **打开后找不到录音**　即使 ZIP 内 MP3 存在，`EmbeddedFilePath` 仍须写成 CDATA。仅给 `OriginalFilePath` 加 CDATA 无效。首个同步点从帧 0 开始，首拍前的录音帧数取负后放入 `FramePadding`。复核首小节实际播放速度和各点录音秒数。
+- **电钢琴和弦丢延音**　将 `InstrumentArticulation` 和 `Tie` 放在 `Properties` 之前。有音高乐器的默认发音保留空 `InputMidiNumbers`，避免用鼓组式映射覆盖显式 MIDI。另存副本时编辑器可能合并重复对象，逐拍比较实际音高和延音两端，弦品仅核对有指板的轨。
+- **样式与可选项**　实测最小文件不带 `meta.json`、`Content/Preferences.json`、`Content/BinaryStylesheet` 和 `.gpss` 也能打开。Mode 5 自行生成音频标记、波形窗偏好和两个隐藏空和弦框的布尔样式。不要复制第三方谱包的样式及个人元数据。
 - **alphaTab 跨行延音崩溃**：以跨行延音（`Tie destination="true"`）开头的小节不可用 `startBar > 1` 单独切片渲染（易触发内部空引用崩溃），应按整曲一次性渲染再从 `partialRenderFinished` 回调中按 `firstMasterBarIndex` 提取目标谱行 SVG。
 - **alphaTab 混合连音组括号错分**：alphaTab 1.9 渲染 `12/8` 中相邻的混合时值 `4:6` 连音组可能误合并括号，渲染混合六连音（如八分休止 + 四枚十六分）也可能提前拆组；先按有理数总时值（如每附点拍 1440 tick）核准 GPIF 拍值，再比对 SVG 连音数字顺序并仅修正 PDF 视觉括号分组，不破坏原谱数据。
 - **alphaTab 跨小节震音叠加**：alphaTab 1.9.0 在跨小节延音链的每个后续震音符位会重复生成剩余整条延音链的击弦。GP 内保持原生震音与 Tie；试听合成模型按每条延音链统一生成一次连续震音，并**以弦号、延音关系与 MIDI 时间联合判定去重**（勿按同音高盲删，防止误删真实的同音双弦），同时断言链外所有音符起音与原始读回完全一致。

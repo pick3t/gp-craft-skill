@@ -22,8 +22,9 @@ def readback():
     with zipfile.ZipFile("../out/draft.gp") as z:
         g = ET.fromstring(z.read("Content/score.gpif"))
     auto = g.findall("MasterTrack/Automations/Automation")
+    padding = int(g.findtext("BackingTrack/FramePadding", "0"))
     sync = [
-        (int(a.findtext("Value/FrameOffset")), float(a.findtext("Value/ModifiedTempo")))
+        (int(a.findtext("Value/FrameOffset")) - padding, float(a.findtext("Value/ModifiedTempo")))
         for a in auto
         if a.findtext("Type") == "SyncPoint"
     ]
