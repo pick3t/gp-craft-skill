@@ -40,16 +40,18 @@ def number(s):
     return n
 
 
-def raw_chords(xml, asset_paths=None):
-    """Check CDATA before ElementTree normalizes chord and asset text."""
+def raw_chords(xml, asset_paths=None, cdata_elements=None):
+    """Preserve lexical distinctions in chords, asset paths and RSE element names."""
     p = expat.ParserCreate(namespace_separator="}")
     stack, values = [], defaultdict(list)
     active = False
-    beat = asset = None
+    beat = asset = track = None
 
     def start(tag, attrs):
-        nonlocal beat, asset
+        nonlocal beat, asset, track
         stack.append(tag.rsplit("}", 1)[-1])
+        if stack[-2:] == ["Tracks", "Track"]:
+            track = attrs.get("id", "").strip()
         if stack[-2:] == ["Assets", "Asset"]:
             asset = attrs.get("id")
         if stack[-2:] == ["Beats", "Beat"]:
@@ -58,6 +60,9 @@ def raw_chords(xml, asset_paths=None):
             values[beat].append([False, ""])
 
     def characters(data):
+        if (active and cdata_elements is not None and data.strip()
+                and stack[-4:] == ["InstrumentSet", "Elements", "Element", "Name"]):
+            cdata_elements.add(track)
         if (asset_paths is not None and stack[-3:] == ["Assets", "Asset", "EmbeddedFilePath"]
                 and data.strip()):
             asset_paths[asset] = active and asset_paths.get(asset, True)
@@ -254,6 +259,8 @@ class Audit:
             if track is None:
                 self.staff_counts.append(0)
                 continue
+            if key in self.cdata_elements and text(track, "AudioEngineState") == "RSE":
+                self.issue("RSE_ELEMENT_CDATA", f"T{ti+1} write Element/Name as plain text for GP8")
             self.instruments.add(ti, track)
             staves = track.findall("Staves/Staff") or [track]
             self.staff_counts.append(len(staves))
@@ -748,7 +755,8 @@ class Audit:
                     self.issue("ZIP_VERSION", "GP8 requires the three bytes 7.0 in the root VERSION entry")
                 xml = z.read(layout.SCORE)
                 self.asset_paths = {}
-                self.lexical = raw_chords(xml, self.asset_paths)
+                self.cdata_elements = set()
+                self.lexical = raw_chords(xml, self.asset_paths, self.cdata_elements)
                 self.g = ET.fromstring(xml)
                 for node in self.g.iter():
                     node.tag = node.tag.rsplit("}", 1)[-1]

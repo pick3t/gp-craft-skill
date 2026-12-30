@@ -399,6 +399,57 @@ class Integration(unittest.TestCase):
                 self.assertEqual(result["status"], "FAIL")
                 self.assertEqual(result["issues"][code]["level"], "ERROR")
 
+    def test_factory_rse_and_midi_fallback(self):
+        gp = self.root / "factory.gp"
+        parts = dict(
+            lead=[note(0, 32, 60)],
+            rhythm=[note(0, 32, 40, 47, 52)],
+            keys=[note(0, 32, 60, 64, 67)],
+            bass=[note(0, 32, 33)],
+            drums=[note(i, i + 1, pitch) for i, pitch in enumerate(
+                (36, 38, 42, 46, 49, 57, 51, 43, 47, 50)
+            )],
+        )
+        compile_score(grid(), parts, (self.job / "input/backing.mp3").read_bytes(), gp)
+        with ZipFile(gp) as archive:
+            xml = archive.read("Content/score.gpif")
+        tracks = ET.fromstring(xml).findall("Tracks/Track")
+        self.assertEqual(len(tracks), 5)
+        self.assertEqual(xml.count(b"<Element><Name>Pitched</Name>"), 4)
+        self.assertEqual(xml.count(b";Factory]]></Value>"), 5)
+        self.assertNotIn(b"MIDI/", xml)
+        for track, program, patch in zip(
+            tracks, [29, 27, 4, 33, 0],
+            ["Strat-Guitar", "Strat-Guitar", "MarkI-EPiano", "Pre-Bass", "Drumkit-Master"],
+        ):
+            self.assertEqual(track.findtext("AudioEngineState"), "RSE")
+            sound = track.find("Sounds/Sound")
+            self.assertEqual(sound.findtext("MIDI/Program"), str(program))
+            self.assertEqual(sound.findtext("RSE/SoundbankPatch"), patch)
+            self.assertTrue(sound.findtext("RSE/Pickups/Volumes"))
+            self.assertTrue(sound.findtext("RSE/EffectChain/Effect/Parameters"))
+            ref = track.findtext('Automations/Automation[Type="Sound"]/Value')
+            self.assertEqual(ref, f'{sound.findtext("Path")};{sound.findtext("Name")};Factory')
+            strip = track.find("RSE/ChannelStrip")
+            params = strip.findtext("Parameters").split()
+            self.assertEqual(len(params), 16)
+            self.assertGreater(float(params[12]), 0)
+            for i in (11, 12):
+                self.assertEqual(strip.findtext(f'Automations/Automation[Type="DSPParam_{i}"]/Value'), params[i])
+        self.assertEqual(tracks[2].findtext("InstrumentSet/Type"), "electricPiano")
+        hits = {}
+        for item in tracks[-1].findall("InstrumentSet/Elements/Element"):
+            for art in item.findall("Articulations/Articulation"):
+                hits[int(art.findtext("OutputMidiNumber"))] = (
+                    item.findtext("SoundbankName"), art.findtext("OutputRSESound")
+                )
+        self.assertEqual(len(hits), 10)
+        self.assertTrue(all(bank and stroke for bank, stroke in hits.values()))
+        self.assertEqual(hits[36], ("Master-Kick", "pedal.hit.hit"))
+        self.assertEqual(hits[42], ("Master-Hihat", "stick.hit.closed"))
+        self.assertEqual(hits[46], ("Master-Hihat", "stick.hit.open"))
+        self.assertNotEqual(hits[49][0], hits[57][0])
+
     def test_kit_cuts_ignore_guitar_subdivision(self):
         mp3 = (self.job / "input/backing.mp3").read_bytes()
         drums = [note(1, 5, 36, 42), note(6, 9, 38), note(15, 19, 36), note(20, 32, 42)]

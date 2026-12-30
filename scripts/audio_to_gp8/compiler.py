@@ -14,6 +14,7 @@ from xml.sax.saxutils import unescape
 from ..gp8_validate import CONTAINER_VERSION, Audit, parser
 from ..gpsv_views import build_views_from_gpif
 from .common import RATE
+from .factory_sounds import KIT, VOICES, Hit
 from .frets import finger
 from .notation import between_peaks, signature, split_segments
 
@@ -48,29 +49,42 @@ def dyn(v):
     ]
 
 
-KIT = [
-    (36, "Kick", "kickDrum", -4, "Black"),
-    (38, "Snare", "snareDrum", 0, "Black"),
-    (42, "Closed hi-hat", "hiHat", 5, "X"),
-    (46, "Open hi-hat", "hiHat", 5, "CircleX"),
-    (49, "Crash", "crashCymbal", 6, "X"),
-    (57, "Crash 2", "crashCymbal", 7, "X"),
-    (51, "Ride", "rideCymbal", 4, "X"),
-    (43, "Floor tom", "tom", -2, "Black"),
-    (47, "Mid tom", "tom", 1, "Black"),
-    (50, "High tom", "tom", 2, "Black"),
-]
-ART = {v[0]: i for i, v in enumerate(KIT)}
+ART = {hit.midi: i for i, hit in enumerate(KIT)}
 PARTS = [
     ("lead", "Lead Guitar", "Gtr.", "electricGuitar", 29, 0, 1, "200 67 45", "G2"),
-    ("rhythm", "Rhythm Guitar", "Rhy.", "electricGuitar", 30, 6, 7, "214 136 38", "G2"),
+    ("rhythm", "Rhythm Guitar", "Rhy.", "electricGuitar", 27, 6, 7, "214 136 38", "G2"),
     ("keys", "Keyboard", "Keys", "electricPiano", 4, 2, 3, "46 136 120", "G2"),
     ("bass", "Bass", "Bs.", "electricBass", 33, 4, 5, "45 99 174", "F4"),
     ("drums", "Drums", "Dr.", "drumKit", 0, 9, 9, "133 83 161", "Neutral"),
 ]
 
 
-def sound(track, kind, name, gm, c1, c2):
+def automation(parent, kind, value, visible=False):
+    fields(
+        add(parent, "Automation"), Type=kind, Linear="false", Bar=0, Position=0,
+        Visible=booltxt(visible), Value=value,
+    )
+
+
+def channel_params(level):
+    # E56 stores pan and level at zero-based slots 11 and 12. GP8 also
+    # reads the bar-zero automations, so both representations must agree.
+    params = [0.5] * 16
+    params[9] = 0
+    params[12] = level
+    return params
+
+
+def sound(track, sid, gm, c1, c2):
+    voice = VOICES[sid]
+    name = voice.path.rsplit("/", 1)[-1]
+    strip = add(add(track, "RSE"), "ChannelStrip", version="E56")
+    params = channel_params(voice.gain)
+    add(strip, "Parameters", nums(params))
+    autos = add(strip, "Automations")
+    for index in (11, 12):
+        automation(autos, f"DSPParam_{index}", params[index], visible=True)
+    add(track, "ForcedSound", -1)
     con = add(track, "MidiConnection")
     fields(
         con,
@@ -79,46 +93,55 @@ def sound(track, kind, name, gm, c1, c2):
         SecondaryChannel=c2,
         ForceOneChannelPerString="false",
     )
-    add(track, "AudioEngineState", "MIDI")
-    sound = add(add(track, "Sounds"), "Sound")
-    path = "MIDI/" + str(gm)
-    fields(sound, Name=name, Path=path, Role="Factory")
-    fields(add(sound, "MIDI"), LSB=0, MSB=0, Program=gm)
-    a = add(add(track, "Automations"), "Automation")
-    fields(
-        a,
-        Type="Sound",
-        Linear="false",
-        Bar=0,
-        Position=0,
-        Visible="false",
-        Value=";".join([path, name, "Factory"]),
-    )
+    add(track, "AudioEngineState", "RSE")
+    preset = add(add(track, "Sounds"), "Sound")
+    fields(preset, Name=name, Label=name, Path=voice.path, Role="Factory")
+    fields(add(preset, "MIDI"), LSB=0, MSB=0, Program=gm)
+    rse = add(preset, "RSE")
+    add(rse, "SoundbankPatch", voice.patch)
+    add(rse, "ElementsSettings")
+    fields(add(rse, "Pickups"), OverloudPosition=voice.pickup, Volumes="1 1", Tones="1 1")
+    chain = add(rse, "EffectChain")
+    for effect, parameters in voice.effects:
+        add(add(chain, "Effect", id=effect), "Parameters", parameters)
+    automation(add(track, "Automations"), "Sound", f"{voice.path};{name};Factory")
 
 
-def instrument(track, kind, name):
+def instrument(track, kind):
     ins = add(track, "InstrumentSet")
-    fields(ins, Name=name, Type=kind, LineCount=5)
+    title = {
+        "electricGuitar": "Electric Guitar",
+        "electricPiano": "Electric Piano",
+        "electricBass": "Electric Bass",
+        "drumKit": "Drumkit",
+    }[kind]
+    fields(ins, Name=title, Type=kind, LineCount=5)
     elems = add(ins, "Elements")
-    for gm, label, ty, line, head in (
-        KIT if kind == "drumKit" else [(0, "Default", "pitched", 0, "Black")]
-    ):
-        em = add(elems, "Element")
-        fields(em, Name=label, Type=ty)
-        art = add(add(em, "Articulations"), "Articulation")
+    drum = kind == "drumKit"
+    previous = None
+    pitched = Hit(0, "Pitched", "pitched", "", "", 0, "Black")
+    for hit in KIT if drum else (pitched,):
+        if previous != hit.element:
+            em = add(elems, "Element")
+            fields(em, Name=hit.element, Type=hit.kind, SoundbankName=hit.bank)
+            arts = add(em, "Articulations")
+            previous = hit.element
+        art = add(arts, "Articulation")
+        label = {42: "Closed hi-hat", 46: "Open hi-hat"}.get(hit.midi, hit.element)
         fields(
             art,
-            Name=label,
-            StaffLine=line,
+            Name=label if drum else None,
+            StaffLine=hit.line,
             Noteheads={
                 "Black": "noteheadBlack noteheadHalf noteheadWhole",
                 "X": "noteheadXBlack noteheadXHalf noteheadXWhole",
                 "CircleX": "noteheadCircleX noteheadCircleX noteheadCircleX",
-            }[head],
-            TechniquePlacement="Outside",
-            TechniqueSymbol="None",
-            InputMidiNumbers=gm if kind == "drumKit" else None,
-            OutputMidiNumber=gm,
+            }[hit.head],
+            TechniquePlacement="outside",
+            TechniqueSymbol=None,
+            InputMidiNumbers=hit.midi if drum else None,
+            OutputRSESound=hit.stroke,
+            OutputMidiNumber=hit.midi,
         )
 
 
@@ -148,10 +171,13 @@ def make_track(parent, i, data, board, labels):
         ShortName=short,
         Color=color,
         IconId={"electricGuitar": 4, "electricPiano": 10, "electricBass": 5, "drumKit": 18}[kind],
+        PlayingStyle={"electricGuitar": "StringedPick", "electricBass": "StringedFinger"}.get(
+            kind, "Default"
+        ),
         PlaybackState="Default",
     )
     fields(add(tr, "Transpose"), Chromatic=0, Octave=-1 if board else 0)
-    instrument(tr, kind, name)
+    instrument(tr, kind)
     st = add(add(add(tr, "Staves"), "Staff"), "Properties")
     fret_props(st, board)
     if sid == "lead":
@@ -172,7 +198,7 @@ def make_track(parent, i, data, board, labels):
                 ("ShowFingering", "false"),
             ]:
                 add(d, "Property", name=k, value=v)
-    sound(tr, kind, name, gm, c1, c2)
+    sound(tr, sid, gm, c1, c2)
     return tr
 
 
@@ -463,9 +489,12 @@ def serialize(root):
 
     # Match only leaf element text. A sound selector is distinct from tempo
     # values and the structured values of sync points.
-    fields = rb"Title|SubTitle|Name|ShortName|Path|Chord|OriginalFilePath|EmbeddedFilePath"
+    # Display names use CDATA. InstrumentSet/Element/Name is a plain-text
+    # soundbank lookup key. GP8 drops a CDATA "Pitched" and renders silence.
+    xml = re.sub(rb"(<(?:Track|Sound|ScoreView)\b[^>]*><Name>)([^<>]+)(</Name>)", cdata, xml)
+    fields = rb"Title|SubTitle|ShortName|Label|Chord|OriginalFilePath|EmbeddedFilePath"
     xml = re.sub(rb"(<(?:" + fields + rb")>)([^<>]+)(</[^>]+>)", cdata, xml)
-    return re.sub(rb"(<Value>)(MIDI/[^<>]+)(</Value>)", cdata, xml)
+    return re.sub(rb"(<Value>)([^<>;]+;[^<>;]+;Factory)(</Value>)", cdata, xml)
 
 
 def assemble(meta, data, boards, chords, backing):
@@ -530,14 +559,15 @@ def assemble(meta, data, boards, chords, backing):
         OriginalFilePath="backing.mp3",
         EmbeddedFilePath=assetpath,
     )
+    # Keep the recording available without covering the synthesized instruments.
+    audio = add(root, "BackingTrack")
+    add(add(audio, "ChannelStrip"), "Parameters", nums(channel_params(0.60)))
     fields(
-        add(root, "BackingTrack"),
+        audio,
         Enabled="true",
         Source="Local",
         AssetId=0,
         FramePadding=-meta["frames"][0],
-        Volume=1,
-        Balance=0,
     )
     tr = add(root, "Tracks")
     for i, spec in enumerate(TRACKS):

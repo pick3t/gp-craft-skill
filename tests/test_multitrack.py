@@ -190,6 +190,28 @@ class MultiTrack(unittest.TestCase):
         self.bad("RSE_PATCH_UNVERIFIED", rse)
         self.good(rse.replace(b"</Sound>", b"<RSE><SoundbankPatch>Keys</SoundbankPatch></RSE></Sound>"))
 
+    def test_silent_rse_definitions_fail_even_without_strict(self):
+        keys = miniature(KEYS).replace(b">MIDI<", b">RSE<")
+        piano = keys.replace(b"</Sound>", b"<RSE><SoundbankPatch>MarkI-EPiano</SoundbankPatch></RSE></Sound>")
+        drum = miniature(DRUMS).replace(b">MIDI<", b">RSE<")
+        partial = drum.replace(b"</Articulation>", b"<OutputRSESound>hit</OutputRSESound></Articulation>", 1)
+        element = b"<Elements><Element><Name>Pitched</Name><Type>pitched</Type></Element></Elements>"
+        plain = piano.replace(b"</InstrumentSet>", element + b"</InstrumentSet>")
+        self.good(plain)
+        self.good(miniature(KEYS).replace(b"Bank/0", b"MIDI/4"))
+        for code, xml in (
+            ("RSE_MIDI_PATH", piano.replace(b"Bank/0", b"MIDI/4")),
+            ("RSE_PATCH_UNVERIFIED", keys),
+            ("RSE_DRUM_OUTPUT", partial),
+            ("RSE_ELEMENT_CDATA", plain.replace(b">Pitched<", b"><![CDATA[Pitched]]><")),
+            ("RSE_ELEMENT_MISSING", plain.replace(b"<Name>Pitched</Name>", b"<Name/>")),
+            ("RSE_SOUND_MISSING", piano.split(b"<Sounds>")[0] + piano.split(b"</Sounds>")[1]),
+        ):
+            with self.subTest(code=code):
+                result = self.audit(xml, strict=False)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual(result["issues"][code]["level"], "ERROR")
+
     def test_invalid_configuration_and_declarations(self):
         xml = miniature(KEYS, ids=(0, 1))
         files = gv.build_views_from_gpif(xml)

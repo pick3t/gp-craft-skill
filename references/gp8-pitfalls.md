@@ -123,3 +123,11 @@
 - **贝斯**　原生 `electricBass` 四弦示例的空弦实音为 MIDI 28、33、38、43，Transpose/Octave 为 0。最低弦三品应为 31。若输入已按实音定弦，再把书写八度差减一次会得到 19。分别记录谱面移调、空弦实音、变调夹、弦品和回放 MIDI，按实际设定比对，勿把示例八度硬套到全部贝斯。
 
 **验收**　分开记录静态体检、GP8 冷启动与切换视图、谱面检查、MIDI 回读和人工听审。机器检查通过只覆盖已实现的条件。
+
+## 坑 9 · RSE 音轨静音
+
+在 Windows GP 8.1.5.31 上，只有 MIDI 程序号的音轨手动改成 RSE 后仍可能无声。先检查标准音色库已安装，再核对轨道的 AudioEngineState、RSE/ChannelStrip 和 Sounds/Sound。Sound 自动化的路径、名称、角色必须精确指向同轨音色。每个音色保留 MIDI 和 RSE 两套配置。鼓组还要逐件匹配 Element/SoundbankName 和 Articulation/OutputRSESound。
+
+**注意字段的 XML 写法。** 音轨及音色的显示名、Sound 自动化的 Value 使用 CDATA。InstrumentSet 下的 Element/Name 是采样库查找键。有音高乐器应写成 `<Name>Pitched</Name>`。把这个键也包进 CDATA，原生另存会变成空名，未指定单独采样库的旋律轨可能全部静音。普通 XML 读回会丢失两种写法的区别。
+
+验证时用含休止和不同音高的短谱，内嵌静音录音，从桌面应用逐轨导出 WAV。检查每个有音符的声部有实际信号，并确认录音轨仍为静音。另存后复核元素名、音色选择和逐音内容。GPIF 结构检查无法验证本机音色库的安装和音频设备状态。

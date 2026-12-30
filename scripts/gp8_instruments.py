@@ -93,10 +93,23 @@ class Instruments:
                 key = tuple(s.strip() for s in value(a, "Value").split(";"))
             if not key[0] or key not in keys:
                 self.issue("SOUND_REF", f"{where} Bar={value(a, 'Bar')} Sound {key!r}")
-        if engine == "RSE" and not any(value(a, "OutputRSESound") for a in arts):
-            for sound in sounds or [track]:
-                if not value(sound, "RSE/SoundbankPatch"):
-                    self.issue("RSE_PATCH_UNVERIFIED", f"{where} {sound_key(sound)}", "WARN")
+        if engine == "RSE":
+            if not sounds:
+                self.issue("RSE_SOUND_MISSING", f"{where} no Sounds/Sound")
+            for sound in sounds:
+                path = value(sound, "Path")
+                if path.casefold().startswith("midi/"):
+                    self.issue("RSE_MIDI_PATH", f"{where} {path!r} is a MIDI placeholder")
+                if kind != "drumKit" and not value(sound, "RSE/SoundbankPatch"):
+                    self.issue("RSE_PATCH_UNVERIFIED", f"{where} missing SoundbankPatch {sound_key(sound)}")
+            for element in track.findall("InstrumentSet/Elements/Element"):
+                if (value(element, "Type") == "pitched" and not value(element, "Name")
+                        and not value(element, "SoundbankName")):
+                    self.issue("RSE_ELEMENT_MISSING", f"{where} no pitched element key or bank")
+            if kind == "drumKit":
+                for index, art in enumerate(arts):
+                    if not value(art, "OutputRSESound"):
+                        self.issue("RSE_DRUM_OUTPUT", f"{where} articulation {index} missing OutputRSESound")
         self.info.append(dict(id=track.get("id"), name=name, type=kind, engine=engine,
                               sounds=sorted(keys), articulations=len(arts), tuning=[]))
 

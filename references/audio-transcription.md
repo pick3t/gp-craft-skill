@@ -97,6 +97,12 @@ python3 -m scripts.audio_to_gp8 finish ../split-run
 | `audition.flac` | 左侧原音，右侧按 GPIF 重合成。先听强拍，再听音头、延音和放弦 |
 | `pipeline_manifest.json` | 代码与输入哈希、参数、实际后端、拍速候选、各轨起音、读回和验收结果 |
 
+### GP8 音色与试听
+
+主音使用过载电吉他，节奏轨使用清音电吉他。其余声部使用电钢琴、电贝斯与原厂套鼓。初稿把轨道音源设为 RSE，保留对应 MIDI 程序号和鼓组通道。只写入音色标识与效果参数，采样来自播放器本机安装的 GP8 Standard Soundbank。缺少音色库时可在 GP8 内切回 MIDI。录音轨保留全部原始音频，调低了默认推子，便于听清乐器。
+
+单独核验 RSE 时，在 GP8 中选择文件 → 导出 → 音频 → WAV，启用每轨一个文件，关闭节拍器、预备拍和归一化。将 Audio Track 单列，核对有音符的各乐器文件都有信号且未削波。`audition.flac` 的右声道由脚本合成，不能用于证明桌面端音色库已发声。
+
 交付前用 GP8 打开实际交付文件，确认总谱、吉他 TAB、音频波形和第一个同步点的速度。把副本另存后核对键盘延音与实际音高。结构检查和 alphaTab 不能取代桌面端验收，未实测时请注明。程序化导出使用 ZIP 版本 `7.0`，音频路径保留 CDATA，时间轴按 `(FrameOffset − FramePadding) / 44100` 回读。详见[实机排错记录](gp8-pitfalls.md)。
 
 程序接口 `compile_score(meta, parts, backing, destination, chords)` 接收网格字典、按声部命名的事件列表、MP3 字节、新 GP 路径和可选的格点到和弦名映射。事件用整数半开区间 `[a,b)`、实音 MIDI 列表 `p` 和力度 `vel`。同轨同时发声合并为一组。完整输入范例见[合成编译测试](../tests/test_audio_to_gp8.py)。

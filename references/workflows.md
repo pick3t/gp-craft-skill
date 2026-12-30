@@ -124,7 +124,9 @@ python3 scripts/finalize.py "$@" --apply --gp8-confirmed
 | `--independent` | 在展开构建后检查共享引用，编辑器再存可能合并相同对象 |
 | `--expect-bars N`、`--expect-attacks N` | 核书写小节数及伴奏起音。默认 `--comping-track 0 --comping-voice 2`，独立第二轨用 `--comping-track 1 --comping-voice 1`。在首个谱表按有实际品号的新起音 Beat 计，排除装饰音、闷音、斜杠和纯延音 |
 | `--expect-chords N` | 比的是书写位置出现次数。CHORD_VOICE、CHORD_CDATA、DIAGRAM_REF、GPSV_MISSING 分别核声部、词法、图表和坐标。每个已填充视图单独检查缺失或多余名称。GPSV_UNKNOWN 表示未知编码 |
-| GP8_UNSAFE_INSTRUMENT_TYPE、SOUND_REF | 拦截 GP8 的 `piano` 和无法解析到本轨 Sounds 的 Path、Name、Role 组合。允许空 Name 和纯 MIDI。未知类型、无法确认的 RSE patch 或原生发音配置给 WARN |
+| GP8_UNSAFE_INSTRUMENT_TYPE、SOUND_REF | 拦截 GP8 的 `piano` 和无法解析到本轨 Sounds 的 Path、Name、Role 组合。允许空 Name 和纯 MIDI。未知乐器类型给 WARN |
+| RSE_SOUND_MISSING、RSE_MIDI_PATH、RSE_PATCH_UNVERIFIED | RSE 轨须有音色，拒绝 MIDI 占位路径和缺少 SoundbankPatch 的非套鼓音色。无法确认目标机器是否已安装采样 |
+| RSE_ELEMENT_CDATA、RSE_ELEMENT_MISSING、RSE_DRUM_OUTPUT | Element/Name 需要普通文本。检查有音高乐器的采样库键和每个套鼓发音的 OutputRSESound |
 | PART_CONFIG_INVALID、GPSV_ID_INVALID、LAYOUT_CONFIG_INVALID | 核对大端视图数、设置、轨数、掩码、末尾选择、GPIF 声明与文件 ID、分谱样式和布局长度。布局头不用于推算视图数 |
 | GPSV_SEAT_INVALID、GPSV_NOTATION_MISMATCH、GPSV_SYSTEM_RANGE | 逐一核对三元地址、行序、系统首末可见行与小节范围，递进到小节、拍位和 type 10 和弦字形。系统全局行独立处理 |
 | TAB_WITHOUT_TUNING、TAB_NOTE_UNMAPPED | 仅对请求 TAB 且有音符的谱表，核实调弦、零基弦号和品位。检查每个声部和装饰音，诊断含视图、轨、谱表、小节和槽 |
